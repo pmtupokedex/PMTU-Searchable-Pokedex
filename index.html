@@ -19971,6 +19971,7 @@
             return exclusive.length ? exclusive : usable;
         }
 
+        const battleStruggleSwitching = { attacker: false, defender: false };
         function renderBattleMoves(slotName) {
             const container = document.getElementById(`game-battle-${slotName}-moves`);
             if (!container) return;
@@ -19980,6 +19981,13 @@
             const selectedName = battleCalcMoveName[slotName];
             if (selectedName && !buttons.some(b => b.name === selectedName && (b.base || null) === (battleCalcBaseMove[slotName] || null))) {
                 resetBattleCalcResult(slotName);
+                const forcedStruggle = buttons.find(b => b.forcedBy && b.name === BATTLE_STRUGGLE_MOVE_NAME);
+                if (forcedStruggle && !battleStruggleSwitching[slotName] && (canIChooseBattleMoves(slotName) || lobbyState.role === 'host' || lobbyState.role === null)) {
+                    // Sleep / Frozen / Paralyzed 2 (or every Move blocked) arrived while a Move was chosen: Struggle takes its place, selected, so its details show
+                    battleStruggleSwitching[slotName] = true;
+                    try { if (guidedState()) guidedForceStruggle(slotName); else selectBattleMove(slotName, BATTLE_STRUGGLE_MOVE_NAME, null); } finally { battleStruggleSwitching[slotName] = false; }
+                    return;
+                }
                 if (lobbyState.role !== null && battleInProgress && canIChooseBattleMoves(slotName)) requestBattleSetMove(slotName, null);
             }
             const lockedClass = canIChooseBattleMoves(slotName) ? '' : ' game-battle-move-locked';
