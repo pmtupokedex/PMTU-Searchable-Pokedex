@@ -17393,8 +17393,28 @@
             try { battleStatusRoundEnd(record); } catch (err) { /* never block the next Round */ }
             battleNoteFellStinger(record);
         }
+        function battleTrackFellStinger() { // while both Moves are chosen, remember who is winning with Fell Stinger: the loser may already have been replaced by the time the next Round starts
+            if (!battleInProgress || lobbyState.role === 'guest') return;
+            const record = getBattleRecordStore();
+            if (!record || !battleCalcMoveName.attacker || !battleCalcMoveName.defender) return;
+            let o = null;
+            try { o = guidedComputeOutcome(); } catch (err) { o = null; }
+            let win = null;
+            if (o && o.loser && !o.tie) {
+                const winner = getBattleOpposingSlotName(o.loser), member = getBattleSlotMember(winner);
+                if (member && !member.fainted && battleCalcMoveName[winner] === 'Fell Stinger') win = { uid: ensureMemberUid(member), round: record.round };
+            }
+            if (win) record.fsWin = win; else if (record.fsWin && record.fsWin.round === record.round) delete record.fsWin;
+        }
         function battleNoteFellStinger(record) {
             if (!record) return;
+            const fw = record.fsWin;
+            if (fw && fw.round === record.round) { // worked out while both Moves were still chosen
+                if (!record.nextAdv || typeof record.nextAdv !== 'object') record.nextAdv = {};
+                record.nextAdv[fw.uid] = { round: record.round + 1, n: 2 };
+                delete record.fsWin;
+                return;
+            }
             let o = null;
             try { o = guidedComputeOutcome(); } catch (err) { o = null; }
             if (!o || !o.loser || o.tie) return;
@@ -19321,7 +19341,7 @@
         }
 
         function renderBattleCalcReadout(slotName, isMirror) {
-            if (!isMirror) battleSyncTypeBadges();
+            if (!isMirror) { battleSyncTypeBadges(); try { battleTrackFellStinger(); } catch (err) { /* never block the readout */ } }
             scheduleTeraWindowRefresh();
             if (!isMirror) renderBattleCalcReadout(getBattleOpposingSlotName(slotName), true);
             syncBattleMoveSelection(slotName);
