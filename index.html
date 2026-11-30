@@ -17748,6 +17748,7 @@
         function resolveBattleMovePower(slotName, eff) {
             if (!eff) return null;
             const strength = eff.strength;
+            if (BATTLE_LIVE_STRENGTH[eff.name] && strength.mode !== 'half_level') return BATTLE_LIVE_STRENGTH[eff.name](slotName); // reads the opponent live, whatever the data says (Dark Void, Dream Eater, ...)
             if (strength.mode === 'fixed' && typeof strength.value === 'number') return strength.value;
             if (strength.mode === 'half_level') return getBattleHalfLevelPower(slotName, strength);
             if (strength.mode === 'manual') {
@@ -18236,6 +18237,7 @@
         // Moves whose Attack Strength works itself out from the table (no number to type): read live
         const BATTLE_LIVE_STRENGTH = {
             'Mimic': () => 0, 'Sketch': () => 0, 'Transform': () => 0, 'Metronome': () => 0, 'Nature Power': () => 0, 'Sleep Talk': () => 0, // nothing to copy yet: Attack Strength 0 (Guided rounds turn them into the other Move in Phase 3)
+            'Dream Eater': slot => { const o = getBattleSlotMember(getBattleOpposingSlotName(slot)); return o ? (o.status === 'sleep' && !o.fainted ? 1 : 0) : null; }, // same as Dark Void: 1 while the opponent is asleep, otherwise 0
             'Dark Void': slot => { const o = getBattleSlotMember(getBattleOpposingSlotName(slot)); return o ? (o.status === 'sleep' && !o.fainted ? 2 : 0) : null; },
             'Poltergeist': slot => { const o = getBattleSlotMember(getBattleOpposingSlotName(slot)); return o ? (battleAttachIdOf(o) ? 3 : 0) : null; },
         };
@@ -18275,7 +18277,6 @@
             'Behemoth Bash': slot => battleMemberIsDynamaxed(getBattleSlotMember(getBattleOpposingSlotName(slot))),
             'Behemoth Blade': slot => battleMemberIsDynamaxed(getBattleSlotMember(getBattleOpposingSlotName(slot))),
             'Dynamax Cannon': slot => battleMemberIsDynamaxed(getBattleSlotMember(getBattleOpposingSlotName(slot))),
-            'Dream Eater': slot => battleOpponentIsAsleep(slot),
             'Facade': slot => { const m = getBattleSlotMember(slot); return !!(m && !m.fainted && m.status && m.status !== 'none'); },
             'Lash Out': slot => getBattleDiceAdvantage(slot).net < 0,
             'Payback': slot => { const o = getBattleOpposingSlotName(slot); return battleSideUsedBattleCard(o) || battleSideUsedAttachCard(o); },
@@ -19797,12 +19798,11 @@
             if (BATTLE_BECOME_MOVES.includes(key)) return true; // Metronome / Nature Power: the result is hidden (or can be a 0 Attack Strength Move such as Stun Spore), so Taunt blocks them
             const entry = getBattleMoveEntry(key), a = entry && entry.attack_strength;
             if (!a) return false;
-            if (key === 'Dream Eater' && slotName) { const o = getBattleSlotMember(getBattleOpposingSlotName(slotName)); return !(o && !o.fainted && o.status === 'sleep'); } // base 0, +1 only while the opponent is asleep
+            if ((key === 'Dark Void' || key === 'Dream Eater') && slotName) { const o = getBattleSlotMember(getBattleOpposingSlotName(slotName)); return !!o && o.status !== 'sleep'; } // 0 unless the opponent is asleep
             if (a.mode === 'fixed' && Number(a.value) === 0) return true;
             if (a.mode === 'half_level' && slotName && getBattleHalfLevelPower(slotName, a) === 0) return true; // half of Level 0 or 1, rounded down
             if (key === 'Beat Up' && slotName) { const team = battleOwnTeamMembers(slotName); return !!team && team.filter(t => !t.fainted && t !== member && !(member && t.uid && t.uid === member.uid)).length === 0; } // the user is the only one left standing (only this player's device can see their team)
             if (key === 'Spit Up') return !battleAttachIdOf(member);
-            if (key === 'Dark Void' && slotName) { const o = getBattleSlotMember(getBattleOpposingSlotName(slotName)); return !!o && o.status !== 'sleep'; } // 0 unless the opponent is asleep
             if (a.mode !== 'manual' && slotName && btn) { // an outside effect (a Field card such as Rain, Harsh Sunlight or Misty Terrain, a Status penalty) can take it down to 0
                 try {
                     const att = computeBattleAttackStrength(slotName, btn.name, btn.base || null);
