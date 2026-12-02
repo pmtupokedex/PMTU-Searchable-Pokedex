@@ -8189,6 +8189,7 @@
                     noteBattleMoveEffectsUsed(st.record, slot, st[slot] && st[slot].member); // Recharge, Stat Down
                 }
             } else if (req && req.action === 'roll-effect') {
+                if (Number.isFinite(half.effectSecond)) { sendBattleNotice(peerKey, 'The second Effect Die roll can\u2019t be rerolled.'); broadcastBattleArenaState(); return; }
                 const firstEffectRoll = (half.effect === null || half.effect === undefined); // only the first roll of the round counts
                 const lensBonus = (half.effect === null || half.effect === undefined)
                     ? battleEffectDieBonus(st.record, slot, st[slot] && st[slot].member, getBattleCardsStore()[slot]) : 0;
@@ -8198,7 +8199,7 @@
                 half.effect = Math.max(Math.min(...BATTLE_EFFECT_DIE_FACES), Math.min(Math.max(...BATTLE_EFFECT_DIE_FACES), lensRaw + lensBonus - penalty)); // Wide Lens can't push the roll past the top face; Mild can't take it below the bottom one
                 half.effectBonus = lensBonus - penalty;
                 half.effectRaw = lensRaw;
-                if (firstEffectRoll) half.effectFirst = half.effect;
+                if (firstEffectRoll) { half.effectFirst = half.effect; half.effectFirstBonus = half.effectBonus; half.effectFirstRaw = half.effectRaw; }
                 else if (!Number.isFinite(half.effectSecond)) half.effectSecond = half.effect; // 'Roll the Effect Die again': the second roll
             } else if (req && req.action === 'roll-status') {
                 half.status = rollBattleFace(getBattleStatusDieFaces(st[slot] && st[slot].member));
@@ -8412,6 +8413,8 @@
                     effectBonus: (rolled && rolled.effectBonus) | 0,
                     effectRaw: (rolled && rolled.effectRaw) | 0,
                     effectFirst: (rolled && Number.isFinite(rolled.effectFirst)) ? rolled.effectFirst : null,
+                    effectFirstBonus: (rolled && rolled.effectFirstBonus) | 0,
+                    effectFirstRaw: (rolled && rolled.effectFirstRaw) | 0,
                     effectSecond: (rolled && Number.isFinite(rolled.effectSecond)) ? rolled.effectSecond : null,
                     condBoost: !!(rolled && rolled.condBoost),
                     status: (rolled && rolled.status !== undefined) ? rolled.status : null,
@@ -16005,6 +16008,7 @@
 
         function rollBattleEffectDie(slotName) {
             if (!guardBattleDiceAction(slotName, 'effectDie')) return;
+            if (Number.isFinite(battleDiceResults[slotName].effectSecond)) { showBattleArenaNotice('The second Effect Die roll can\u2019t be rerolled.'); return; }
             if (lobbyState.role !== null) { requestBattleDice(slotName, { action: 'roll-effect' }); return; }
             const firstEffectRoll = battleDiceResults[slotName].effect === null || battleDiceResults[slotName].effect === undefined; // later rolls (rare effects) are shown, but only the first one counts
             const lensZone = battleZones[slotName];
@@ -16017,6 +16021,8 @@
             battleDiceResults[slotName].effectRaw = lensRaw;
             if (firstEffectRoll) {
                 battleDiceResults[slotName].effectFirst = battleDiceResults[slotName].effect;
+                battleDiceResults[slotName].effectFirstBonus = battleDiceResults[slotName].effectBonus;
+                battleDiceResults[slotName].effectFirstRaw = battleDiceResults[slotName].effectRaw;
                 const summary = battleEffectDieMoveSummary(slotName);
                 if (summary) showBattleArenaNotice(summary);
             } else if (!Number.isFinite(battleDiceResults[slotName].effectSecond)) {
@@ -16083,7 +16089,13 @@
                     : '<span class="game-battle-dice-result"><small>No dice selected</small></span>'}</span>`;
             }
             if (results.effect !== null && results.effect !== undefined) {
-                resultItems += `<span class="game-battle-dice-result game-battle-dice-result-effect">${battleDieIconMarkup('effect')}${results.effect}${results.effectBonus ? `<small class="game-battle-dice-bonus-note">(${results.effectRaw || (results.effect - results.effectBonus)}${results.effectBonus > 0 ? '+' : '\u2212'}${Math.abs(results.effectBonus)})</small>` : ''}</span>`;
+                const effNote = (val, bonus, raw) => bonus ? `<small class="game-battle-dice-bonus-note">(${raw || (val - bonus)}${bonus > 0 ? '+' : '\u2212'}${Math.abs(bonus)})</small>` : '';
+                if (Number.isFinite(results.effectSecond) && Number.isFinite(results.effectFirst)) { // 'Roll the Effect Die again': keep the first roll on screen, the second beside it
+                    resultItems += `<span class="game-battle-dice-result game-battle-dice-result-effect">${battleDieIconMarkup('effect')}${results.effectFirst}${effNote(results.effectFirst, results.effectFirstBonus | 0, results.effectFirstRaw | 0)}</span>`;
+                    resultItems += `<span class="game-battle-dice-result game-battle-dice-result-effect game-battle-dice-result-second"><img class="game-battle-dice-extra-icon" src="https://dl.dropboxusercontent.com/scl/fi/th21p3wv8xe1wzf481god/Additional-1.png?rlkey=0drxzpiy14v2tak7gd6lfgjhp&amp;st=fnmceung&amp;dl=1" alt="Additional roll" title="Additional roll">${battleDieIconMarkup('effect')}${results.effectSecond}${effNote(results.effectSecond, results.effectBonus | 0, results.effectRaw | 0)}</span>`;
+                } else {
+                    resultItems += `<span class="game-battle-dice-result game-battle-dice-result-effect">${battleDieIconMarkup('effect')}${results.effect}${effNote(results.effect, results.effectBonus | 0, results.effectRaw | 0)}</span>`;
+                }
             }
             const rerollGrant = getBattleRerollGrant(getBattleBonusCards(slotName));
             let rerollBtn = '';
