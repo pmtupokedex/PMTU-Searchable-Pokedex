@@ -18284,9 +18284,9 @@
         function battleFieldCardIdInPlay(cardId) { return ['attacker', 'defender'].some(s => !!(battleZones[s] && battleZones[s].fieldEffect && battleZones[s].fieldEffect.cardId === cardId)); }
         function battleMoveFieldTweaks(moveName, modifiers) { // Moves that change what a Field Move card does to their user's Attack Total
             if (moveName === 'Hydro Steam' && battleFieldCardIdInPlay('field_harsh_sunlight')) { // +1 instead of Harsh Sunlight's -1
-                return modifiers.filter(m => m.label !== 'Harsh Sunlight').concat([{ label: 'Harsh Sunlight (Hydro Steam)', bonus: 1 }]);
+                return modifiers.filter(m => m.label !== 'Harsh Sunlight').concat([{ label: 'Harsh Sunlight (Hydro Steam)', bonus: 1, part: 'strength' }]);
             }
-            if (moveName === 'Psyblade' && battleFieldCardIdInPlay('field_electric_terrain')) return modifiers.concat([{ label: 'Electric Terrain (Psyblade)', bonus: 1 }]);
+            if (moveName === 'Psyblade' && battleFieldCardIdInPlay('field_electric_terrain')) return modifiers.concat([{ label: 'Electric Terrain (Psyblade)', bonus: 1, part: 'strength' }]);
             return modifiers;
         }
         function battleFieldCardInPlay() { return ['attacker', 'defender'].some(s => !!(battleZones[s] && battleZones[s].fieldEffect)); }
@@ -19130,9 +19130,16 @@
                     && battleRepeatBonusFor(getBattleRecordStore(), member, moveName) > 0)
                     ? [{ label: 'Repeat', bonus: battleRepeatBonusFor(getBattleRecordStore(), member, moveName) }] : []).concat(
                 (() => { if (opts && opts.ignoreMoveEffects) return []; const b = battleMoveStrengthBonus(slotName, eff.name); return b ? [b] : []; })());
-            let bonusSum = bonuses.reduce((sum, b) => sum + b.bonus, 0);
-            if (doubled) { const extra = power + stab + bonusSum; bonuses.push({ label: 'Pledge doubled', bonus: extra }); bonusSum += extra; } // the Pledge doubles the whole Attack Strength, after every bonus and penalty in it
-            return { power, stab, bonuses, doubled, total: Math.max(0, power + stab + bonusSum) };
+            const fieldBonuses = getBattleZoneModifiers(slotName, moveName).filter(m => m.part === 'strength'); // Electric / Grassy / Misty / Psychic Terrain, Harsh Sunlight, Rain: part of the Attack Strength (they can take it below 0)
+            const fieldSum = fieldBonuses.reduce((sum, b) => sum + b.bonus, 0);
+            const fixedSum = bonuses.reduce((sum, b) => sum + b.bonus, 0);
+            const allBonuses = bonuses.concat(fieldBonuses.map(b => ({ label: b.label, bonus: b.bonus })));
+            const before = Math.max(0, power + stab + fixedSum);
+            const requested = getBattleAttackStrengthPenalty(member); // Burned's -1 (and the like): it can't take the Attack Strength below 0, and it applies before the Field cards and the Pledge's doubling
+            const taken = requested ? Math.min(requested.amount, before) : 0;
+            let total = before - taken + fieldSum;
+            if (doubled) { allBonuses.push({ label: 'Pledge doubled', bonus: total }); total *= 2; } // the Pledge doubles the whole Attack Strength, after every bonus and penalty in it
+            return { power, stab, bonuses: allBonuses, doubled, total, penalty: taken > 0 ? { amount: taken, name: requested.name } : null };
         }
 
         function getBattleZoneModifiers(slotName, moveName) {
@@ -19152,7 +19159,7 @@
                 if (Array.isArray(card.typeModifiers) && moveType) {
                     card.typeModifiers.forEach(m => {
                         if (!m || !Array.isArray(m.types) || !Number.isFinite(m.bonus)) return;
-                        if (m.types.includes(moveType)) modifiers.push({ label: card.name, bonus: m.bonus });
+                        if (m.types.includes(moveType)) modifiers.push({ label: card.name, bonus: m.bonus, part: 'strength' }); // Type-based Field cards change the Move's Attack Strength
                     });
                 }
                 if (Array.isArray(card.pokemonModifiers)) {
@@ -19243,9 +19250,8 @@
             if (attack.total > 0 && battleSlotHasMoveEffect(getBattleOpposingSlotName(slotName), 'prot')) { // the opponent's Protection: this Move's Attack Strength becomes 0
                 return { power: attack.power, stab: attack.stab, bonuses: attack.bonuses.concat([{ label: 'Protection', bonus: -attack.total }]), lastBonuses: [], total: 0, penalty: null, protectedBy: true };
             }
-            const requested = getBattleAttackStrengthPenalty(getBattleSlotMember(slotName));
-            const taken = requested ? Math.min(requested.amount, attack.total) : 0;
-            const afterPenalty = attack.total - taken;
+            const taken = attack.penalty ? attack.penalty.amount : 0; // (already taken inside the Attack Strength, before the Field cards and any doubling)
+            const afterPenalty = attack.total;
             const lastBonuses = evaluateBattleCardRules(slotName, 'strength', 'last', moveName, attack.power, null, afterPenalty);
             return {
                 power: attack.power,
@@ -19253,7 +19259,7 @@
                 bonuses: attack.bonuses,
                 lastBonuses,
                 total: afterPenalty + lastBonuses.reduce((sum, b) => sum + b.bonus, 0),
-                penalty: taken > 0 ? { amount: taken, name: requested.name } : null,
+                penalty: attack.penalty || null,
             };
         }
 
@@ -19276,7 +19282,7 @@
             if (!attack) return null;
             const level = getBattleMemberTotalLevel(member);
             const matchup = computeBattleTypeMatchup(slotName, moveName);
-            const modifiers = getBattleZoneModifiers(slotName, moveName).concat(
+            const modifiers = getBattleZoneModifiers(slotName, moveName).filter(m => m.part !== 'strength').concat( // (the Type-based Field cards are already in the Attack Strength)
                 evaluateBattleCardRules(slotName, 'total', 'normal', moveName, attack.power));
             if (battleDiceResults[slotName] && battleDiceResults[slotName].rerolled) {
                 const grant = getBattleRerollGrant(getBattleBonusCards(slotName));
@@ -19827,9 +19833,8 @@
                 try {
                     const att = computeBattleAttackStrength(slotName, btn.name, btn.base || null);
                     if (att) {
-                        const field = getBattleZoneModifiers(slotName, btn.name).reduce((sum, mod) => sum + (Number(mod.bonus) || 0), 0);
-                        const req = getBattleAttackStrengthPenalty(member), taken = req ? Math.min(req.amount, Math.max(0, att.total + field)) : 0;
-                        return att.total + field - taken === 0; // only an exact 0 (negative Attack Strengths, from Field cards, are not blocked)
+                        const field = 0; // the Field cards that change the Attack Strength are already in att.total
+                        return att.total === 0; // only an exact 0 (negative Attack Strengths, from Field cards, are not blocked)
                     }
                 } catch (err) { /* fall through */ }
             }
