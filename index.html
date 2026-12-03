@@ -8122,6 +8122,15 @@
             }
         }
 
+        function hostApplyBattleSetCount(slot, peerKey, name, value) { // a team-count Move's number changed after it was picked (a Pok\u00e9mon was marked Fainted / revived)
+            if (slot !== 'attacker' && slot !== 'defender') return;
+            const st = hostBattleArenaState, mv = st.moves && st.moves[slot];
+            if (!st.inProgress || !battleMoveControlAllowed(st, slot, peerKey)) return;
+            if (!mv || !mv.manual || mv.manual.moveName !== name || !BATTLE_TEAM_COUNT_MOVES.includes(name)) return;
+            if (!Number.isFinite(value) || value < 0 || value > 6) return;
+            mv.manual.value = Math.round(value);
+            broadcastBattleArenaState();
+        }
         function hostApplyBattleSetMove(slot, peerKey, move) {
             if (slot !== 'attacker' && slot !== 'defender') return;
             const st = hostBattleArenaState;
@@ -10893,6 +10902,7 @@
             else if (activeGuestSaveId !== null) persistGameGuestSaves();
             markUnsavedProgressChanged();
             renderTeamGrid();
+            battleRefreshTeamCountMoves(); // Last Respects / Beat Up / Order Up follow the team
             if (index === battleAttackerMemberIndex && getActiveTeamId() === battleAttackerTeamId) {
                 syncMyBattleSlot('attacker');
             }
@@ -17692,15 +17702,31 @@
             return (eff && eff.strength.mode === 'manual' && !BATTLE_LIVE_STRENGTH[eff.name] && !BATTLE_AUTO_PICK_MOVES.includes(eff.name)) ? eff.name : null;
         }
         const BATTLE_AUTO_PICK_MOVES = ['Steel Roller', 'Disable', 'Spit Up', 'Order Up', 'Beat Up', 'Last Respects', 'Camouflage', 'Hidden Power', 'Multi-Attack', 'Judgment', 'Flying Press', 'Conversion', 'Conversion 2', 'Metronome', 'Nature Power', 'Sleep Talk', 'Sketch', 'Transform']; // worked out (or asked) as the Move is picked: see battlePreSelect
+        function battleTeamCountValue(slot, name) { // Order Up / Beat Up / Last Respects: read from the user's team (the owner's device)
+            const member = getBattleSlotMember(slot), team = battleOwnTeamMembers(slot);
+            if (name === 'Order Up') return (team && team.some(m => typeof m.name === 'string' && m.name.indexOf('Tatsugiri') === 0)) ? 1 : 0;
+            if (name === 'Beat Up') return team ? Math.min(4, team.filter(m => !m.fainted && m !== member && !(member && m.uid && m.uid === member.uid)).length) : 2; // wild / non-player: 2
+            const down = team ? team.filter(m => m.fainted).length : 0; return down > 0 ? down : 2; // Last Respects: wild / non-player, or none Fainted: 2
+        }
+        const BATTLE_TEAM_COUNT_MOVES = ['Order Up', 'Beat Up', 'Last Respects'];
+        function battleRefreshTeamCountMoves() { // the team changed (Fainted / revived) after the Move was picked: re-read the number and pass it on
+            if (!battleInProgress) return;
+            ['attacker', 'defender'].forEach(slot => {
+                const m = battleCalcManualValue[slot];
+                if (!m || !BATTLE_TEAM_COUNT_MOVES.includes(m.moveName) || !battleOwnTeamMembers(slot)) return;
+                const v = battleTeamCountValue(slot, m.moveName);
+                if (v === m.value) return;
+                m.value = v;
+                if (lobbyState.role === 'guest') { if (lobbyState.hostConn && lobbyState.hostConn.open) lobbyState.hostConn.send({ type: 'battle-set-count', slot, name: m.moveName, value: v }); }
+                else if (lobbyState.role === 'host') hostApplyBattleSetCount(slot, 'host', m.moveName, v);
+                try { renderBattleCalcReadout(slot); } catch (err) { /* readout not on screen */ }
+                try { renderBattleMoveDetails(slot); } catch (err) { /* details not on screen */ }
+            });
+        }
         function battlePreSelect(slot, moveName, baseMove) { // true when it opened a question (the pick carries on from its answer)
             const eff = getBattleEffectiveStrength(slot, moveName, baseMove), name = eff ? eff.name : moveName;
             if (name === 'Order Up' || name === 'Beat Up' || name === 'Last Respects') { // the team is read here, on the owner's device, and the host relays the answer with the Move pick (like the number a player types)
-                const member = getBattleSlotMember(slot), team = battleOwnTeamMembers(slot);
-                let value;
-                if (name === 'Order Up') value = (team && team.some(m => typeof m.name === 'string' && m.name.indexOf('Tatsugiri') === 0)) ? 1 : 0;
-                else if (name === 'Beat Up') value = team ? Math.min(4, team.filter(m => !m.fainted && m !== member && !(member && m.uid && m.uid === member.uid)).length) : 2; // wild / non-player: 2
-                else { const down = team ? team.filter(m => m.fainted).length : 0; value = down > 0 ? down : 2; } // wild / non-player, or none Fainted: 2
-                battleCalcManualValue[slot] = { moveName: name, value };
+                battleCalcManualValue[slot] = { moveName: name, value: battleTeamCountValue(slot, name) };
                 return false;
             }
             if (name === 'Flying Press') { openBattleManualOverlay(slot, moveName, baseMove, name, 'type', { types: ['fighting', 'flying'], noRoll: true, text: 'Flying Press: treat this Move as Fighting Type or as Flying Type this Round.' }); return true; }
@@ -24095,6 +24121,8 @@
                     hostApplyBattleCatchWild(conn.peer);
                 } else if (data.type === 'battle-set-move') {
                     hostApplyBattleSetMove(data.slot, conn.peer, data.move || null);
+                } else if (data.type === 'battle-set-count') {
+                    hostApplyBattleSetCount(data.slot, conn.peer, String(data.name || ''), Number(data.value));
                 } else if (data.type === 'battle-no-replacement' && typeof data.slot === 'string') {
                     hostApplyBattleNoReplacement(data.slot, conn.peer, !!data.value);
                 } else if (data.type === 'battle-black-flute') {
