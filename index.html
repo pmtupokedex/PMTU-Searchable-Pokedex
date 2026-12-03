@@ -8540,7 +8540,7 @@
             slot.appendChild(buildLevelBadge(member, 'readonly'));
 
             if (!isWild || shouldShowWildEvolutionBadge(member)) {
-                const evoState = computeTeamEvolutionState(member);
+                const evoState = (slotName === 'attacker' || slotName === 'defender') && !isWild ? computeArenaEvolutionState(member) : computeTeamEvolutionState(member);
                 const evolutionBadge = document.createElement('div');
                 evolutionBadge.className = 'game-team-slot-evolution';
                 evolutionBadge.dataset.index = 'readonly';
@@ -10626,6 +10626,7 @@
             if (!member || member.fainted || member.terastallized || member.gymLeaderId) return false;
             if (member === battleWildPokemon || member === battleTrainerPokemon) return false;
             if (!getMemberTeraCard(member)) return false;
+            if (evoArenaView) return true;
             return !battleFormUsed.tera && memberInMyArena(member) && isBattleMoveSelectionOpen();
         }
         function endTerastallizationOnTeam() { // the Battle ended: every Terastallized Pok\u00e9mon goes back to normal
@@ -10641,12 +10642,11 @@
         function scheduleTeraWindowRefresh() { // the Tera badge appears / disappears as Moves are chosen, Rounds start and Pok\u00e9mon enter the Arena
             clearTimeout(teraWindowRefreshTimer);
             teraWindowRefreshTimer = setTimeout(() => {
-                const sig = [isBattleMoveSelectionOpen(), battleAttackerMemberIndex, battleDefenderMemberIndex, battleFormUsed.tera].join('|');
+                let sig = '';
+                try { sig = [battleInProgress, isBattleMoveSelectionOpen(), battleAttackerTeamId, battleAttackerMemberIndex, battleDefenderTeamId, battleDefenderMemberIndex, battleFormUsed.tera, battleFormUsed.mega, battleFormUsed.dyna, isMegaBraceletInPlay(), isDynamaxBandInPlay()].join('|'); } catch (e) { sig = 'x'; }
                 if (sig === teraWindowSignature) return;
                 teraWindowSignature = sig;
-                try {
-                    if ((((getActiveSaveData().team || {}).members) || []).some(m => m && getMemberTeraCard(m))) renderTeamGrid();
-                } catch (e) { /* not on screen */ }
+                try { renderTeamGrid(); if (battleInProgress) { renderBattleAttackerSlotCard(); renderBattleDefenderSlotCard(); } } catch (e) { /* not on screen */ } // Mega / Dynamax / Tera badges follow the Arena (the Arena cards are copies of the Team slots)
             }, 0);
         }
         // ---- ending a Mega Evolution / Gigantamax / Dynamax from the corner badge asks first (guards against misclicks) ----
@@ -10687,18 +10687,26 @@
             const id = battleAttachIdOf(member), card = id ? CARDS_BY_ID[id] : null;
             return !!card && card.name === 'Mega Stone';
         }
+        let evoArenaView = false; // true while drawing the badge of a Pok\u00e9mon shown in the Arena that isn't this player's own (the other player's side): which forms it could take, without this device's Bracelet / Band / once-per-Battle bookkeeping
+        function computeArenaEvolutionState(member) {
+            evoArenaView = true;
+            try { return computeTeamEvolutionState(member); } finally { evoArenaView = false; }
+        }
         function canMemberMega(member) {
             if (!member || member.fainted) return false;
+            if (evoArenaView) return !member.dynamaxed && !member.formOverride && (!megaFormRulesApply(member) || memberHoldsMegaStone(member));
             if (!megaFormRulesApply(member)) return true;
             return !member.dynamaxed && !member.formOverride && memberHoldsMegaStone(member) && isMegaBraceletInPlay() && memberInMyArena(member) && !battleFormUsed.mega;
         }
         function canMemberGmax(member) {
             if (!member || member.fainted) return false;
+            if (evoArenaView) return !member.formOverride;
             if (!megaFormRulesApply(member)) return true;
             return !member.formOverride && isDynamaxBandInPlay() && memberInMyArena(member) && !battleFormUsed.dyna;
         }
         function canMemberDynamax(member) {
             if (!member || member.fainted || member.formOverride || member.dynamaxed) return false;
+            if (evoArenaView) return true;
             if (member === battleWildPokemon || member === battleTrainerPokemon) return true;
             if (isVirtualDecksEnabledForActiveSave()) return isDynamaxBandInPlay() && memberInMyArena(member) && !battleFormUsed.dyna;
             return true;
@@ -10795,8 +10803,12 @@
             getTeamEvolutionOptions(member).forEach(option => {
                 if (option.category === 'legendary' && option.iconUrl) { icons.push(option.iconUrl); kinds.push('legendary'); }
             });
-            if (icons.length) return { mode: 'available', icons, kinds, dimmed: false };
-            if (canMemberDynamax(member)) return { mode: 'available', icons: [EVOLUTION_MODE_IMAGES.dynamax], kinds: ['dynamax'], dimmed: false };
+            const dynaOk = canMemberDynamax(member);
+            if (icons.length) { // in the Arena, Dynamax / Gigantamax joins the cycle beside the other forms the Pok\u00e9mon can take
+                if (dynaOk && battleInProgress && (evoArenaView || memberInMyArena(member) || member === battleWildPokemon || member === battleTrainerPokemon)) { icons.push(EVOLUTION_MODE_IMAGES.dynamax); kinds.push('dynamax'); }
+                return { mode: 'available', icons, kinds, dimmed: false };
+            }
+            if (dynaOk) return { mode: 'available', icons: [EVOLUTION_MODE_IMAGES.dynamax], kinds: ['dynamax'], dimmed: false };
             return unableState(member.fainted);
         }
 
