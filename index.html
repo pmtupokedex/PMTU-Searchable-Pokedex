@@ -729,6 +729,10 @@
                 <button class="filter-btn" id="game-team-trade-btn">Trade a Pok&eacute;mon</button>
                 <button class="filter-btn" id="game-team-release-btn">Release a Pok&eacute;mon</button>
                 <button class="filter-btn" id="game-team-starter-lock-btn">Lock In Starter</button>
+                <div class="game-team-form-items" id="game-team-form-items" hidden>
+                    <label class="game-team-form-item"><input type="checkbox" id="game-team-bracelet-check"> Mega Bracelet in play</label>
+                    <label class="game-team-form-item"><input type="checkbox" id="game-team-band-check"> Dynamax Band in play</label>
+                </div>
                 <p class="game-team-pregame-note" id="game-team-pregame-note">Your starter is locked in. Adding, releasing and trading Pok&eacute;mon unlock once the host starts the game.</p>
                 <div class="game-team-replace-banner" id="game-team-replace-banner">
                     <img class="game-team-replace-banner-img" id="game-team-replace-banner-img" alt="">
@@ -4686,7 +4690,23 @@
             panel.classList.add('visible');
         }
 
+        function refreshTeamFormItems() { // non-virtual saves only: tick what is actually in play (matches the paper cards)
+            const box = document.getElementById('game-team-form-items');
+            if (!box) return;
+            let show = false, data = null;
+            try { show = !isVirtualDecksEnabledForActiveSave(); data = getActiveSaveData(); } catch (e) { show = false; }
+            box.hidden = !show || !data;
+            if (box.hidden) return;
+            const ro = isActiveSaveReadOnly();
+            [['game-team-bracelet-check', 'megaBracelet'], ['game-team-band-check', 'dynamaxBand']].forEach(([id, key]) => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                el.checked = !!data[key];
+                el.disabled = ro;
+            });
+        }
         function renderTeamGrid() {
+            try { refreshTeamFormItems(); } catch (e) { /* not ready yet */ }
             upkeepStampNew();
             ejectOverlayedBattleMembers();
             try { boardCheckBlackout(); } catch (e) { /* board / lobby not ready yet */ }
@@ -10592,7 +10612,11 @@
         EVOLUTION_MODE_IMAGES.dynamax = EVOLUTION_MODE_IMAGES.unable;
         EVOLUTION_MODE_IMAGES.activeDynamax = EVOLUTION_MODE_IMAGES.activeGmax;
 
+        function saveFormItemFlag(key) { // non-virtual saves: the player ticks these in the Team Tracker to match the paper card in play
+            try { return !!getActiveSaveData()[key]; } catch (e) { return false; }
+        }
         function isDynamaxBandInPlay() {
+            if (!isVirtualDecksEnabledForActiveSave()) return saveFormItemFlag('dynamaxBand');
             return getLocalPermanentArray().some(entry => {
                 const card = CARDS_BY_ID[entry.cardId];
                 return !!card && card.name === 'Dynamax Band';
@@ -10601,6 +10625,7 @@
 
         let battleFormUsed = { mega: false, dyna: false, tera: false }; // this Battle: one Mega Evolution and one Dynamax / Gigantamax per player
         function isMegaBraceletInPlay() {
+            if (!isVirtualDecksEnabledForActiveSave()) return saveFormItemFlag('megaBracelet');
             return getLocalPermanentArray().some(entry => { const card = CARDS_BY_ID[entry.cardId]; return !!card && card.name === 'Mega Bracelet'; });
         }
         // ---- Terastallization ----
@@ -10675,8 +10700,9 @@
             }
             persistTeamSlotChange(index);
         }
-        function megaFormRulesApply(member) { // virtual-card saves: Mega Stone / Mega Bracelet / Dynamax Band are enforced for the player's own Pok\u00e9mon
-            return !!member && isVirtualDecksEnabledForActiveSave() && member !== battleWildPokemon && member !== battleTrainerPokemon && !member.gymLeaderId;
+        function formOwnerIsPlayer(member) { return !!member && member !== battleWildPokemon && member !== battleTrainerPokemon && !member.gymLeaderId; }
+        function megaFormRulesApply(member) { // virtual-card saves: Mega Stone / Mega Bracelet / Dynamax Band are enforced for the player's own Pok\u00e9mon (non-virtual saves: the Stone in the attach slot plus the Bracelet / Band checkboxes)
+            return isVirtualDecksEnabledForActiveSave() && formOwnerIsPlayer(member);
         }
         function memberInMyArena(member) { // in the Arena, in a Battle that has begun
             if (!member || !battleInProgress) return false;
@@ -10694,14 +10720,16 @@
         }
         function canMemberMega(member) {
             if (!member || member.fainted) return false;
-            if (evoArenaView) return !member.dynamaxed && !member.formOverride && (!megaFormRulesApply(member) || memberHoldsMegaStone(member));
-            if (!megaFormRulesApply(member)) return true;
+            if (evoArenaView) return !member.dynamaxed && !member.formOverride && (!formOwnerIsPlayer(member) || memberHoldsMegaStone(member));
+            if (!formOwnerIsPlayer(member)) return true;
+            if (!isVirtualDecksEnabledForActiveSave()) return !member.dynamaxed && !member.formOverride && memberHoldsMegaStone(member) && isMegaBraceletInPlay();
             return !member.dynamaxed && !member.formOverride && memberHoldsMegaStone(member) && isMegaBraceletInPlay() && memberInMyArena(member) && !battleFormUsed.mega;
         }
         function canMemberGmax(member) {
             if (!member || member.fainted) return false;
             if (evoArenaView) return !member.formOverride;
-            if (!megaFormRulesApply(member)) return true;
+            if (!formOwnerIsPlayer(member)) return true;
+            if (!isVirtualDecksEnabledForActiveSave()) return !member.formOverride && isDynamaxBandInPlay();
             return !member.formOverride && isDynamaxBandInPlay() && memberInMyArena(member) && !battleFormUsed.dyna;
         }
         function canMemberDynamax(member) {
@@ -10709,7 +10737,7 @@
             if (evoArenaView) return true;
             if (member === battleWildPokemon || member === battleTrainerPokemon) return true;
             if (isVirtualDecksEnabledForActiveSave()) return isDynamaxBandInPlay() && memberInMyArena(member) && !battleFormUsed.dyna;
-            return true;
+            return formOwnerIsPlayer(member) ? isDynamaxBandInPlay() : true;
         }
         function revertTemporaryForm(index, member, onlyDynamax) { // Mega / Gigantamax -> base form, Dynamax off (HP follows the form change)
             if (!member) return false;
@@ -31237,6 +31265,18 @@
         document.addEventListener('click', e => {
             const b = e.target.closest && e.target.closest('.game-battle-token-btn');
             if (b && b.dataset.token) openBattleTokenOverlay(b.dataset.token);
+        });
+        [['game-team-bracelet-check', 'megaBracelet'], ['game-team-band-check', 'dynamaxBand']].forEach(([id, key]) => {
+            document.getElementById(id).addEventListener('change', e => {
+                const data = getActiveSaveData();
+                if (!data || isActiveSaveReadOnly()) { refreshTeamFormItems(); return; }
+                data[key] = !!e.target.checked;
+                if (activeSaveSlot !== null) persistGameSaves();
+                else if (activeGuestSaveId !== null) persistGameGuestSaves();
+                markUnsavedProgressChanged();
+                renderTeamGrid(); // the badges follow
+                if (battleInProgress) { renderBattleAttackerSlotCard(); renderBattleDefenderSlotCard(); }
+            });
         });
         document.getElementById('game-battle-token-overlay').addEventListener('click', (e) => {
             if (e.target.id === 'game-battle-token-overlay' || e.target.closest('#game-battle-token-close-btn')) document.getElementById('game-battle-token-overlay').classList.remove('visible');
