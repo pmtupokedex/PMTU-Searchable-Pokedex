@@ -8149,7 +8149,8 @@
                     manual: (move.manual && typeof move.manual.moveName === 'string' && Number.isFinite(move.manual.value))
                         ? Object.assign({ moveName: move.manual.moveName.slice(0, 80), value: move.manual.value },
                             (typeof move.manual.type === 'string' && BATTLE_MOVE_TYPE_NAMES.includes(move.manual.type)) ? { type: move.manual.type } : {},
-                            (typeof move.manual.choice === 'string') ? { choice: move.manual.choice.slice(0, 80) } : {}) : null,
+                            (typeof move.manual.choice === 'string') ? { choice: move.manual.choice.slice(0, 80) } : {},
+                            (typeof move.manual.drawn === 'string') ? { drawn: move.manual.drawn.slice(0, 80) } : {}) : null,
                     rule: (move.rule && typeof move.rule === 'object') ? { dual: !!move.rule.dual, immunities: !!move.rule.immunities } : null,
                 };
             }
@@ -19636,7 +19637,7 @@
             if (!record.metroDrawn || typeof record.metroDrawn !== 'object') record.metroDrawn = {};
             const key = member.uid + '|' + base, cur = record.metroDrawn[key];
             if (cur && cur.round === record.round) return;
-            record.metroDrawn[key] = { round: record.round, move: moveName, token: (base === 'Metronome' && manual && manual.moveName === 'Metronome' && typeof manual.choice === 'string') ? manual.choice : null };
+            record.metroDrawn[key] = { round: record.round, move: moveName, token: (base === 'Metronome' && manual && manual.moveName === 'Metronome' && (typeof manual.choice === 'string' || typeof manual.drawn === 'string')) ? (manual.choice || manual.drawn) : null };
         }
         function battleMetronomeLocked(member, base) { // this Round's result for that Move, or null
             const rec = getBattleRecordStore(), cur = rec && rec.metroDrawn && member && member.uid && rec.metroDrawn[member.uid + '|' + (base || 'Metronome')];
@@ -19790,7 +19791,7 @@
                     battleMetronomePending[slot] = 0;
                     if (!drawn) { if (!cancelled) battleBecomeStruggle(slot, 'No Tokens Left to Draw: Metronome can\u2019t resolve, so Struggle is used.'); return; }
                     showBattleArenaNotice(`Metronome drew ${drawn.token}: ${drawn.move}.` + (drawn.skipped ? ` (${drawn.skipped} token${drawn.skipped === 1 ? '' : 's'} with a Move Metronome can\u2019t use went back to the pool.)` : ''));
-                    battleCalcManualValue[slot] = { moveName: 'Metronome', value: 0, choice: ['Mimic', 'Sketch', 'Transform'].includes(drawn.move) ? undefined : drawn.token }; // carries the token (for its STAB) with the pick; a Move that needs its own pick replaces it (a copied Move takes the Pok\u00e9mon it copies from)
+                    battleCalcManualValue[slot] = { moveName: 'Metronome', value: 0, drawn: drawn.token, choice: ['Mimic', 'Sketch', 'Transform'].includes(drawn.move) ? undefined : drawn.token }; // carries the token (for its STAB) with the pick; a Move that needs its own pick replaces it (a copied Move takes the Pok\u00e9mon it copies from)
                     if (battleCalcManualValue[slot].choice === undefined) delete battleCalcManualValue[slot].choice;
                     selectBattleMove(slot, drawn.move, 'Metronome');
                 });
@@ -31208,6 +31209,10 @@
             }
         });
 
+        document.addEventListener('click', e => {
+            const b = e.target.closest && e.target.closest('.game-battle-token-btn');
+            if (b && b.dataset.token) openBattleTokenOverlay(b.dataset.token);
+        });
         document.getElementById('game-battle-manual-overlay').addEventListener('click', (e) => {
             if (e.target.id === 'game-battle-manual-overlay' || e.target.closest('#game-battle-manual-cancel-btn')) {
                 closeBattleManualOverlay();
@@ -34817,6 +34822,30 @@
                 + ((parts.iconsHtml) ? `<div class="pim-move-icons gbd-icons-row">${parts.iconsHtml}</div>` : '') + parts.uniqueHtml + parts.tableHtml;
             return { key: target, html: `<details class="pim-table-fold" data-fold="${escapeHtml(foldKey)}"${moveTableFolds[foldKey] === true ? ' open' : ''}><summary>Move to copy: ${escapeHtml(target)}</summary>${inner}</details>` };
         }
+        function battleMetronomeToken(slotName) { // the token Metronome drew this Round ('' when this isn't a Metronome Move, or the token isn't known)
+            if (battleCalcBaseMove[slotName] !== 'Metronome') return '';
+            const mm = battleCalcManualValue[slotName];
+            let token = (mm && mm.moveName === 'Metronome') ? (mm.choice || mm.drawn || '') : '';
+            if (!token) { const locked = battleMetronomeLocked(getBattleSlotMember(slotName), 'Metronome'); token = (locked && locked.token) || ''; }
+            return POKEMON_BY_NAME[token] ? token : '';
+        }
+        function openBattleTokenOverlay(tokenName) {
+            const entry = POKEMON_BY_NAME[tokenName];
+            if (!entry) return;
+            let ov = document.getElementById('game-battle-token-overlay');
+            if (!ov) {
+                ov = document.createElement('div');
+                ov.id = 'game-battle-token-overlay';
+                ov.innerHTML = '<div class="game-battle-token-box"><div class="game-battle-token-title"></div><img class="game-battle-token-img" alt=""><div class="game-save-slot-actions"><button type="button" class="filter-btn game-battle-token-close">Close</button></div></div>';
+                document.body.appendChild(ov);
+                ov.addEventListener('click', e => { if (e.target === ov || e.target.closest('.game-battle-token-close')) ov.classList.remove('visible'); });
+                document.addEventListener('keydown', e => { if (e.key === 'Escape') ov.classList.remove('visible'); });
+            }
+            ov.querySelector('.game-battle-token-title').textContent = 'Metronome drew ' + tokenName;
+            const img = ov.querySelector('.game-battle-token-img');
+            img.src = entry.src || ''; img.alt = tokenName;
+            ov.classList.add('visible');
+        }
         function renderBattleMoveDetails(slotName) {
             if (!moveEffectsPanelReady) return;
             const box = document.getElementById(`game-battle-${slotName}-move-details`);
@@ -34859,7 +34888,7 @@
             const right = box.querySelector('.gbd-right');
             const shownType = moveName ? getBattleMatchupMoveType(slotName, moveName) : '';
             const mimicPrev = battleMimicPreview(slotName, moveName);
-            const key = `${shownType}|${moveName}|${EFFECTS_STATE}|${entry ? 1 : 0}|${grantedIds.join(',')}|up${upgradeDie}|d4${forceD4 ? 1 : 0}|hz${hazed ? 1 : 0}|e${effectDieResult === null ? '' : effectDieResult}|ign${ignoreOpponentEffects ? 1 : 0}|${codeAdds.map(a => a.code).join(',')}|mm${mimicPrev.key}|${itemsHtml}`;
+            const key = `${shownType}|${moveName}|${EFFECTS_STATE}|${entry ? 1 : 0}|${grantedIds.join(',')}|up${upgradeDie}|d4${forceD4 ? 1 : 0}|hz${hazed ? 1 : 0}|e${effectDieResult === null ? '' : effectDieResult}|ign${ignoreOpponentEffects ? 1 : 0}|${codeAdds.map(a => a.code).join(',')}|mm${mimicPrev.key}|mt${battleMetronomeToken(slotName)}|${itemsHtml}`;
             if (box.dataset.moveKey !== key) {
                 box.dataset.moveKey = key;
                 hideEffectToast();
@@ -34875,7 +34904,7 @@
                 } else if (grantedIds.length) {
                     body += `<div class="pim-move-icons gbd-icons-row">${buildGrantedMoveEffectsHtml(grantedIds, false)}</div>`;
                 }
-                left.innerHTML = `<div class="pim-move-head"><span class="pim-move-name">${escapeHtml(moveName)}</span>${entry ? buildMoveTypeBadgeHtml(entry, shownType) : ''}</div>${body}${mimicPrev.html}${itemsHtml}`;
+                left.innerHTML = `<div class="pim-move-head"><span class="pim-move-name">${escapeHtml(moveName)}</span>${entry ? buildMoveTypeBadgeHtml(entry, shownType) : ''}</div>${body}${mimicPrev.html}${battleMetronomeToken(slotName) ? `<div class="game-battle-token-row"><button type="button" class="filter-btn game-battle-token-btn" data-token="${escapeHtml(battleMetronomeToken(slotName))}">View Drawn Token</button></div>` : ''}${itemsHtml}`;
             }
             right.innerHTML = breakdown ? buildBattleCalcHtml(breakdown) : '';
             right.hidden = !breakdown;
