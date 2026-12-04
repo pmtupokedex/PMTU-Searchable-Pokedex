@@ -11849,6 +11849,56 @@
             return options;
         }
 
+        // Details overlay, non-virtual saves: list every form the Pok\u00e9mon has, and mark the ones it can't take yet (locked = shown darkened, can't be confirmed)
+        function getDetailEvolutionOptions(member) {
+            const eligible = getTeamEvolutionOptions(member);
+            if (!member || member.gymLeaderId || isVirtualDecksEnabledForActiveSave()) return eligible;
+            const baseEntry = POKEMON_BY_NAME[member.name];
+            if (!baseEntry) return eligible;
+            const have = new Set(eligible.map(o => o.category + '|' + o.name));
+            const all = [];
+            const add = o => all.push(Object.assign({}, o, { locked: !have.has(o.category + '|' + o.name) }));
+            (baseEntry.evolves_to || []).forEach(name => add({ category: 'evolve', name }));
+            (baseEntry.mega_forms || []).forEach(name => add({ category: 'mega', name }));
+            (baseEntry.gmax_forms || []).forEach(name => add({ category: 'gmax', name }));
+            if (baseEntry.legendary_evolve && baseEntry.legendary_evolve.targets) {
+                const cfg = baseEntry.legendary_evolve;
+                if (!cfg.reverts || !member.fainted) {
+                    Object.keys(cfg.targets).forEach(name => {
+                        const target = cfg.targets[name] || {};
+                        add({ category: 'legendary', name, gated: !!cfg.gated, iconUrl: target.iconUrl, cardId: target.cardId });
+                    });
+                }
+            }
+            add({ category: 'dynamax', name: member.name });
+            eligible.forEach(o => { if (o.category === 'tera') all.push(Object.assign({}, o, { locked: false })); });
+            // anything eligible that the lists above didn't cover (kept as-is)
+            const listed = new Set(all.map(o => o.category + '|' + o.name));
+            eligible.forEach(o => { if (!listed.has(o.category + '|' + o.name)) all.push(Object.assign({}, o, { locked: false })); });
+            return all;
+        }
+        function detailTabOptions(member, tab) { // Gigantamax and Dynamax share the one Gigantamax icon
+            return getDetailEvolutionOptions(member).filter(o => tab === 'gmax' ? (o.category === 'gmax' || o.category === 'dynamax') : o.category === tab);
+        }
+        function evolutionLockedHtml(choice, member) {
+            if (!choice || !choice.locked || !member) return '';
+            const base = POKEMON_BY_NAME[member.name] || {};
+            let why = '';
+            if (choice.category === 'evolve') why = 'This Pok\u00e9mon must reach Level ' + base.evolve_cost + ' to evolve (it is Level ' + (member.level || 0) + ').';
+            else if (member.fainted && (choice.category === 'mega' || choice.category === 'gmax' || choice.category === 'dynamax')) why = 'A Fainted Pok\u00e9mon can\u2019t change form.';
+            else if (choice.category === 'mega') {
+                const missing = [];
+                if (!memberHoldsMegaStone(member)) missing.push('a Mega Stone attached to it');
+                if (!isMegaBraceletInPlay()) missing.push('the Mega Bracelet box ticked below your team');
+                why = 'Still needed: ' + (missing.length ? missing.join(' and ') : 'this Pok\u00e9mon is already in another form') + '.';
+            }
+            else if (choice.category === 'gmax' || choice.category === 'dynamax') why = 'Still needed: the Dynamax Band box ticked below your team.';
+            else if (choice.category === 'legendary') {
+                const card = choice.cardId ? CARDS_BY_ID[choice.cardId] : null;
+                why = 'Still needed: ' + (card ? card.name : 'the required card') + ' attached to this Pok\u00e9mon.';
+            }
+            return why ? `<p class="game-team-evolution-reminder game-team-evolution-locked-note">${escapeHtml(why)}</p>` : '';
+        }
         function applyEvolutionChoice(member, baseEntry, choice, hpRule) {
             if (megaFormRulesApply(member)) { // one Mega Evolution, and one Dynamax or Gigantamax, per Battle
                 if (choice.category === 'mega') battleFormUsed.mega = true;
@@ -12915,7 +12965,8 @@
 
             const evoState = computeTeamEvolutionState(member);
 
-            if (evoState.mode === 'unable') {
+            const detailOpts = getDetailEvolutionOptions(member);
+            if (evoState.mode === 'unable' && !detailOpts.length) {
                 if (rowEl) rowEl.classList.add('no-evolution');
                 cancelTeamDetailEvolutionPicker();
                 return;
@@ -12954,8 +13005,8 @@
                 return;
             }
 
-            const options = getTeamEvolutionOptions(member);
-            const categories = ['evolve', 'mega', 'gmax', 'legendary', 'dynamax', 'tera'].filter(cat => options.some(o => o.category === cat));
+            const options = detailOpts;
+            const categories = ['evolve', 'mega', 'gmax', 'legendary', 'tera'].filter(cat => detailTabOptions(member, cat).length);
             if (teamDetailEvolutionCategory && !categories.includes(teamDetailEvolutionCategory)) {
                 cancelTeamDetailEvolutionPicker();
             }
@@ -12964,7 +13015,7 @@
                     ? ((options.find(o => o.category === 'legendary') || {}).iconUrl || EVOLUTION_MODE_IMAGES.unable)
                     : EVOLUTION_MODE_IMAGES[cat];
                 return `
-                <button class="game-team-detail-evolution-type-btn${cat === teamDetailEvolutionCategory ? ' active' : ''}" data-category="${cat}">
+                <button class="game-team-detail-evolution-type-btn${cat === teamDetailEvolutionCategory ? ' active' : ''}${detailTabOptions(member, cat).every(o => o.locked) ? ' locked' : ''}" data-category="${cat}">
                     <img src="${icon}" alt="${EVOLUTION_CATEGORY_LABELS[cat]}">
                 </button>
             `;
@@ -12978,7 +13029,7 @@
             const member = (data.team.members || [])[teamDetailIndex];
             if (!member) return;
             const memberShiny = !!member.shiny;
-            const options = getTeamEvolutionOptions(member).filter(o => o.category === teamDetailEvolutionCategory);
+            const options = detailTabOptions(member, teamDetailEvolutionCategory);
 
             function previewSrc(entry) {
                 if (!entry) return '';
@@ -12995,7 +13046,7 @@
                     <div class="game-team-evolution-single-confirm-wrap">
                         ${imgSrc ? `<img class="game-team-evolution-single-confirm-img" src="${imgSrc}" alt="${escapeHtml(only.name)}">` : ''}
                         <p class="game-team-evolution-single-confirm">${verb} <strong>${escapeHtml(only.name)}</strong>?</p>
-                        ${evolutionReminderHtml(only)}
+                        ${evolutionReminderHtml(only)}${evolutionLockedHtml(only, member)}
                     </div>
                 `;
             } else {
@@ -13004,23 +13055,25 @@
                         ${options.map(o => {
                             const entry = POKEMON_BY_NAME[o.name];
                             const imgSrc = previewSrc(entry);
-                            const active = teamDetailEvolutionChoice && teamDetailEvolutionChoice.name === o.name;
+                            const active = teamDetailEvolutionChoice && teamDetailEvolutionChoice.category === o.category && teamDetailEvolutionChoice.name === o.name;
                             return `
-                                <button class="filter-btn game-team-evolution-choose-btn${active ? ' active' : ''}" data-name="${escapeHtml(o.name)}">
+                                <button class="filter-btn game-team-evolution-choose-btn${active ? ' active' : ''}${o.locked ? ' locked' : ''}" data-name="${escapeHtml(o.name)}" data-category="${o.category}">
                                     ${imgSrc ? `<img class="game-team-evolution-choose-img" src="${imgSrc}" alt="${escapeHtml(o.name)}">` : ''}
-                                    <span>${escapeHtml(o.name)}</span>
+                                    <span>${escapeHtml(o.category === 'dynamax' ? 'Dynamax' : o.name)}</span>
                                 </button>
                             `;
                         }).join('')}
                     </div>
-                    ${evolutionReminderHtml(teamDetailEvolutionChoice)}
+                    ${evolutionReminderHtml(teamDetailEvolutionChoice)}${evolutionLockedHtml(teamDetailEvolutionChoice, member)}
                 `;
             }
+            const chosenNow = options.length === 1 ? options[0] : teamDetailEvolutionChoice;
+            const confirmLocked = !chosenNow || !!chosenNow.locked;
 
             pickerEl.innerHTML = `
                 ${bodyHtml}
                 <div class="game-save-slot-actions">
-                    <button class="filter-btn game-team-detail-evolution-confirm-btn">Confirm</button>
+                    <button class="filter-btn game-team-detail-evolution-confirm-btn"${confirmLocked ? ' disabled' : ''}>Confirm</button>
                     <button class="filter-btn exclude game-team-detail-evolution-cancel-btn">Cancel</button>
                 </div>
             `;
@@ -13058,7 +13111,7 @@
             const data = getActiveSaveData();
             const member = (data.team.members || [])[teamDetailIndex];
             if (!member) return;
-            const options = getTeamEvolutionOptions(member).filter(o => o.category === category);
+            const options = detailTabOptions(member, category);
             if (!options.length) return;
 
             if (teamDetailStatusPickerOpen) {
@@ -13073,13 +13126,13 @@
             if (pickerEl) pickerEl.classList.add('visible');
         }
 
-        function selectTeamDetailEvolutionChoice(name) {
+        function selectTeamDetailEvolutionChoice(name, cat) {
             if (!teamDetailEvolutionCategory) return;
             const data = getActiveSaveData();
             const member = (data.team.members || [])[teamDetailIndex];
-            const options = member ? getTeamEvolutionOptions(member).filter(o => o.category === teamDetailEvolutionCategory) : [];
-            const found = options.find(o => o.name === name);
-            teamDetailEvolutionChoice = found || { category: teamDetailEvolutionCategory, name };
+            const options = member ? detailTabOptions(member, teamDetailEvolutionCategory) : [];
+            const found = options.find(o => o.name === name && (!cat || o.category === cat));
+            teamDetailEvolutionChoice = found || { category: teamDetailEvolutionCategory, name, locked: true };
             renderTeamDetailEvolutionPicker();
         }
 
@@ -13097,8 +13150,9 @@
             const member = (data.team.members || [])[teamDetailIndex];
             const choice = teamDetailEvolutionChoice;
             const baseEntry = POKEMON_BY_NAME[member ? member.name : ''];
+            if (!member || !baseEntry) { cancelTeamDetailEvolutionPicker(); return; }
+            if (choice.locked || !getTeamEvolutionOptions(member).some(o => o.category === choice.category && o.name === choice.name)) return; // not available yet: visible but never confirmable
             cancelTeamDetailEvolutionPicker();
-            if (!member || !baseEntry) return;
 
             applyEvolutionChoice(member, baseEntry, choice, getHpRule(data));
             if (activeSaveSlot !== null) persistGameSaves();
@@ -32512,7 +32566,7 @@
             }
             const evolutionChooseBtn = e.target.closest('.game-team-evolution-choose-btn');
             if (evolutionChooseBtn) {
-                selectTeamDetailEvolutionChoice(evolutionChooseBtn.dataset.name);
+                selectTeamDetailEvolutionChoice(evolutionChooseBtn.dataset.name, evolutionChooseBtn.dataset.category || '');
                 return;
             }
             const evolutionConfirmBtn = e.target.closest('.game-team-detail-evolution-confirm-btn');
