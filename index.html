@@ -11858,7 +11858,7 @@
             const have = new Set(eligible.map(o => o.category + '|' + o.name));
             const all = [];
             const add = o => all.push(Object.assign({}, o, { locked: !have.has(o.category + '|' + o.name) }));
-            (baseEntry.evolves_to || []).forEach(name => add({ category: 'evolve', name }));
+            if (typeof baseEntry.evolve_cost === 'number') (baseEntry.evolves_to || []).forEach(name => add({ category: 'evolve', name })); // Pok\u00e9mon without a Level Die cost (e.g. Kyogre) only change through their Legendary card
             (baseEntry.mega_forms || []).forEach(name => add({ category: 'mega', name }));
             (baseEntry.gmax_forms || []).forEach(name => add({ category: 'gmax', name }));
             if (baseEntry.legendary_evolve && baseEntry.legendary_evolve.targets) {
@@ -11884,7 +11884,7 @@
             if (!choice || !choice.locked || !member) return '';
             const base = POKEMON_BY_NAME[member.name] || {};
             let why = '';
-            if (choice.category === 'evolve') why = 'This Pok\u00e9mon must reach Level ' + base.evolve_cost + ' to evolve (it is Level ' + (member.level || 0) + ').';
+            if (choice.category === 'evolve') { const tl = getTeamMemberBaseLevel(member); why = 'This Pok\u00e9mon must reach Level ' + (tl + base.evolve_cost) + ' to evolve (it is Level ' + (tl + (member.level || 0)) + ').'; }
             else if (member.fainted && (choice.category === 'mega' || choice.category === 'gmax' || choice.category === 'dynamax')) why = 'A Fainted Pok\u00e9mon can\u2019t change form.';
             else if (choice.category === 'mega') {
                 const missing = [];
@@ -12166,6 +12166,7 @@
             renderTeamDetailLevelSection();
             renderTeamDetailHpSection();
             renderTeamDetailEvolutionSection();
+            if (teamDetailEvolutionCategory) renderTeamDetailEvolutionPicker(); // the level note updates live
         }
 
         let teamDetailStatusPendingId = null;
@@ -12302,7 +12303,7 @@
                 return;
             }
 
-            bodyEl.innerHTML = `<button class="filter-btn game-team-detail-overlay-add-btn" type="button">Add Overlay Card</button>`;
+            bodyEl.innerHTML = `<button class="filter-btn game-team-cards-card-btn game-team-detail-overlay-add-btn" type="button">Add Overlay Card</button>`;
         }
 
         function requestTeamDetailOverlayCounterAdjust(delta) {
@@ -13030,6 +13031,10 @@
             if (!member) return;
             const memberShiny = !!member.shiny;
             const options = detailTabOptions(member, teamDetailEvolutionCategory);
+            if (teamDetailEvolutionChoice) { // the Level, Stone or Band may have changed since it was picked
+                const fresh = options.find(o => o.category === teamDetailEvolutionChoice.category && o.name === teamDetailEvolutionChoice.name);
+                if (fresh) teamDetailEvolutionChoice = fresh;
+            }
 
             function previewSrc(entry) {
                 if (!entry) return '';
