@@ -4517,9 +4517,101 @@
             const intervalId = setInterval(() => {
                 activeIndex = (activeIndex + 1) % layers.length;
                 layers.forEach((layer, idx) => layer.classList.toggle('evolution-cycle-active', idx === activeIndex));
+                arenaAuraOnBadgeTick(badgeEl);
             }, 2500);
             activeEvolutionBadgeIntervals.push(intervalId);
             return intervalId;
+        }
+
+
+        // ---- Arena aura: a Mega / Dynamax / Gigantamax / Tera state glows behind the slot card, fading in step with the corner badge ----
+        var ARENA_AURA_IMAGES = {
+            mega: "https://dl.dropboxusercontent.com/scl/fi/6gz9ldphb6lftzmgxke05/btn_bg_mega.png?rlkey=to5l0eqdu1fuyjcv95rw61eds&st=z9ogcq86&dl=1",
+            dynamax: "https://dl.dropboxusercontent.com/scl/fi/mt83ly2r98vzx2icdfpq1/btn_bg_dmax.png?rlkey=ab0w490nkrdtpvg3nf6hjkecd&st=ybnnp3f7&dl=1",
+            tera: "https://dl.dropboxusercontent.com/scl/fi/av022crobkqbgc0faipjh/btn_bg_tera.png?rlkey=z2dpq7bplqdzbv41qmdubc0kg&st=bl5g72wf&dl=1"
+        };
+        var ARENA_AURA_KIND_MAP = { 'active-mega': 'mega', 'active-gmax': 'dynamax', 'active-dynamax': 'dynamax', 'active-tera': 'tera' };
+        var arenaAuraObservers = [];
+
+        function arenaAuraKeysFor(member) { // which temporary states this Pok\u00e9mon is in right now
+            const keys = [];
+            if (!member) return keys;
+            const form = member.formOverride ? POKEMON_BY_NAME[member.formOverride] : null;
+            if (form && form.form_type === 'mega') keys.push('mega');
+            if (member.dynamaxed || (form && form.form_type === 'gmax')) keys.push('dynamax');
+            if (member.terastallized) keys.push('tera');
+            return keys;
+        }
+
+        function arenaAuraHalf(slotName) {
+            const slot = document.getElementById('game-battle-' + slotName + '-slot');
+            return slot ? slot.closest('.game-battle-half') : null;
+        }
+
+        function positionArenaAura(slotName) {
+            const half = arenaAuraHalf(slotName);
+            const layer = half && half.querySelector(':scope > .game-battle-aura');
+            if (!layer) return;
+            const holder = document.getElementById('game-battle-' + slotName + '-slot');
+            const card = (holder && (holder.querySelector('.game-team-slot') || holder.firstElementChild)) || holder;
+            if (!card) return;
+            const hr = half.getBoundingClientRect(), cr = card.getBoundingClientRect();
+            if (!cr.height) return;
+            const centre = cr.top + cr.height / 2 - hr.top - half.clientTop;
+            layer.querySelectorAll('.game-battle-aura-img').forEach(img => { img.style.top = centre + 'px'; });
+        }
+
+        function setArenaAuraOn(half, key) {
+            const layer = half && half.querySelector(':scope > .game-battle-aura');
+            if (!layer) return;
+            layer.querySelectorAll('.game-battle-aura-img').forEach(img => img.classList.toggle('aura-on', img.dataset.aura === key));
+        }
+
+        function arenaAuraShownKey(half, keys) { // the aura that matches the badge icon on screen (or the first state when the badge isn't showing one)
+            const layerEl = half.querySelector('.game-team-slot-evolution .evolution-cycle-layer.evolution-cycle-active');
+            const mapped = layerEl ? ARENA_AURA_KIND_MAP[layerEl.dataset.kind] : null;
+            return (mapped && keys.includes(mapped)) ? mapped : null;
+        }
+
+        function arenaAuraOnBadgeTick(badgeEl) {
+            const half = badgeEl && badgeEl.closest ? badgeEl.closest('.game-battle-half') : null;
+            if (!half) return;
+            const layer = half.querySelector(':scope > .game-battle-aura');
+            if (!layer) return;
+            const active = badgeEl.querySelector('.evolution-cycle-layer.evolution-cycle-active');
+            const key = active ? ARENA_AURA_KIND_MAP[active.dataset.kind] : null;
+            if (key && layer.querySelector('.game-battle-aura-img[data-aura="' + key + '"]')) setArenaAuraOn(half, key); // an icon for a state it isn't in leaves the aura as it is
+        }
+
+        function refreshArenaAura(slotName) {
+            const half = arenaAuraHalf(slotName);
+            if (!half) return;
+            let keys = [];
+            try { keys = arenaAuraKeysFor(getBattleSlotMember(slotName)); } catch (e) { keys = []; }
+            let layer = half.querySelector(':scope > .game-battle-aura');
+            if (!keys.length) { if (layer) layer.remove(); return; }
+            const sig = keys.join(',');
+            if (!layer || layer.dataset.sig !== sig) {
+                if (layer) layer.remove();
+                layer = document.createElement('div');
+                layer.className = 'game-battle-aura';
+                layer.setAttribute('aria-hidden', 'true');
+                layer.dataset.sig = sig;
+                layer.dataset.feather = half.classList.contains('game-battle-defender') ? 'top' : 'bottom';
+                layer.innerHTML = keys.map(k => '<img class="game-battle-aura-img" data-aura="' + k + '" src="' + ARENA_AURA_IMAGES[k] + '" alt="" onerror="this.style.display=\'none\'">').join('');
+                half.insertBefore(layer, half.firstChild);
+                if (typeof ResizeObserver === 'function' && !half.dataset.auraObserved) {
+                    half.dataset.auraObserved = '1';
+                    const ro = new ResizeObserver(() => positionArenaAura(slotName));
+                    ro.observe(half);
+                    const holder = document.getElementById('game-battle-' + slotName + '-slot');
+                    if (holder) ro.observe(holder);
+                    arenaAuraObservers.push(ro);
+                }
+            }
+            setArenaAuraOn(half, arenaAuraShownKey(half, keys) || keys[0]);
+            positionArenaAura(slotName);
+            requestAnimationFrame(() => positionArenaAura(slotName)); // layout may still be settling
         }
 
         function buildHpBadge(member, index, hpRule) {
@@ -4871,7 +4963,7 @@
                         evolutionBadge.innerHTML = `<img class="game-team-slot-evolution-img${dimClass}" src="${evoState.icons[0]}" alt="Evolution">`;
                     } else {
                         evolutionBadge.innerHTML = evoState.icons.map((url, idx) => `
-                            <img class="game-team-slot-evolution-img${idx === 0 ? ' evolution-cycle-active' : ''} evolution-cycle-layer" src="${url}" alt="Evolution">
+                            <img class="game-team-slot-evolution-img${idx === 0 ? ' evolution-cycle-active' : ''} evolution-cycle-layer" data-kind="${evoState.kinds[idx] || ''}" src="${url}" alt="Evolution">
                         `).join('');
                         startEvolutionBadgeCycle(evolutionBadge);
                     }
@@ -8570,7 +8662,7 @@
                     evolutionBadge.innerHTML = `<img class="game-team-slot-evolution-img${dimClass}" src="${evoState.icons[0]}" alt="Evolution">`;
                 } else {
                     evolutionBadge.innerHTML = evoState.icons.map((url, idx) => `
-                        <img class="game-team-slot-evolution-img${idx === 0 ? ' evolution-cycle-active' : ''} evolution-cycle-layer" src="${url}" alt="Evolution">
+                        <img class="game-team-slot-evolution-img${idx === 0 ? ' evolution-cycle-active' : ''} evolution-cycle-layer" data-kind="${evoState.kinds[idx] || ''}" src="${url}" alt="Evolution">
                     `).join('');
                     battleReadonlyEvolutionIntervals[slotName] = startEvolutionBadgeCycle(evolutionBadge);
                 }
@@ -20320,6 +20412,9 @@
         }
 
         function renderBattleAttackerSlotCard() {
+            try { renderBattleAttackerSlotCardInner(); } finally { refreshArenaAura('attacker'); }
+        }
+        function renderBattleAttackerSlotCardInner() {
             const slot = document.getElementById('game-battle-attacker-slot');
             if (!slot) return;
             syncGymLeaderRowMode('attacker');
@@ -20513,6 +20608,9 @@
         }
 
         function renderBattleDefenderSlotCard() {
+            try { renderBattleDefenderSlotCardInner(); } finally { refreshArenaAura('defender'); }
+        }
+        function renderBattleDefenderSlotCardInner() {
             const slot = document.getElementById('game-battle-defender-slot');
             if (!slot) return;
             syncGymLeaderRowMode('defender');
@@ -20735,7 +20833,7 @@
                     evolutionBadge.innerHTML = `<img class="game-team-slot-evolution-img${dimClass}" src="${evoState.icons[0]}" alt="Evolution">`;
                 } else {
                     evolutionBadge.innerHTML = evoState.icons.map((url, idx) => `
-                        <img class="game-team-slot-evolution-img${idx === 0 ? ' evolution-cycle-active' : ''} evolution-cycle-layer" src="${url}" alt="Evolution">
+                        <img class="game-team-slot-evolution-img${idx === 0 ? ' evolution-cycle-active' : ''} evolution-cycle-layer" data-kind="${evoState.kinds[idx] || ''}" src="${url}" alt="Evolution">
                     `).join('');
                     const evoTimer = startEvolutionBadgeCycle(evolutionBadge);
                     if (isTrainer) battleTrainerEvolutionBadgeInterval = evoTimer;
