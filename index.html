@@ -5400,8 +5400,15 @@
                 if (released.attachCardId) discardUnattachedCard(released.attachCardId);
                 if (released.natureCardId) discardUnattachedCard(released.natureCardId);
             }
-            members.splice(pendingTeamReleaseIndex, 1);
+            const releasedIndex = pendingTeamReleaseIndex, myTeamId = getActiveTeamId();
+            if (battleAttackerTeamId === myTeamId && battleAttackerMemberIndex === releasedIndex) setBattleAttackerIndex(null); // released while in the Arena: it leaves the slot first
+            if (battleDefenderTeamId === myTeamId && battleDefenderMemberIndex === releasedIndex) setBattleDefenderIndex(null);
+            members.splice(releasedIndex, 1);
             data.team.members = members;
+            // everyone behind the released slot moves up one place: the Arena slots hold positions, so they follow
+            if (battleAttackerTeamId === myTeamId && typeof battleAttackerMemberIndex === 'number' && battleAttackerMemberIndex > releasedIndex) battleAttackerMemberIndex -= 1;
+            if (battleDefenderTeamId === myTeamId && typeof battleDefenderMemberIndex === 'number' && battleDefenderMemberIndex > releasedIndex) battleDefenderMemberIndex -= 1;
+            try { syncMyBattleSlot('attacker'); syncMyBattleSlot('defender'); } catch (err) { /* not in a lobby */ }
 
             if (activeSaveSlot !== null) persistGameSaves();
             else if (activeGuestSaveId !== null) persistGameGuestSaves();
@@ -11640,6 +11647,7 @@
             const overlay = document.getElementById('game-team-status-overlay');
             if (overlay) overlay.classList.remove('visible');
             renderTeamStatusRoll();
+            if (battleStatusTaskOverlayKey) { const k = battleStatusTaskOverlayKey; battleStatusTaskOverlayKey = null; battleStatusTaskFinish(k); } // an effect's Status task is done once the overlay closes (confirmed or not)
         }
 
         function selectPendingTeamStatus(statusId) {
@@ -17308,7 +17316,7 @@
             const m = getBattleSlotMember(slot);
             return `${slot === 'attacker' ? 'Attacker' : 'Defender'}${m ? ' (' + (getBattleMemberDisplay(m).name || 'Pok\u00e9mon') + ')' : ''}`;
         };
-        const guidedBtn = (op, slot, label, disabled) => `<button type="button" class="filter-btn include game-guided-btn" data-op="${op}" data-slot="${slot}"${disabled ? ' disabled' : ''}>${escapeHtml(label)}</button>`;
+        const guidedBtn = (op, slot, label, disabled, note) => `<button type="button" class="filter-btn include game-guided-btn" data-op="${op}" data-slot="${slot}"${disabled ? ' disabled' : ''}>${escapeHtml(label)}${note ? `<span class="game-battle-move-from">${escapeHtml(note)}</span>` : ''}</button>`;
         function guidedSlotIndexVar(slot) { return slot === 'attacker' ? battleAttackerMemberIndex : battleDefenderMemberIndex; }
         function buildGuidedBarHtml(g) {
             const info = GUIDED_PHASE_INFO[g.phase] || [0, ''];
@@ -17353,7 +17361,7 @@
                     if (guidedIControl(r.loser)) buttons += guidedBtn('continue', r.loser, 'Keep Battling') + `<button type="button" class="filter-btn exclude game-guided-btn" data-op="forfeit" data-slot="${r.loser}">Forfeit</button>`;
                 } else if (r.step === 'winner') {
                     text = `${guidedSideLabel(r.winner)} won the round. Keep this Pok\u00e9mon in, or send a different one?`;
-                    if (guidedIControl(r.winner) && guidedSlotKind(r.winner) === 'player') buttons += guidedBtn('keep', r.winner, 'Keep Pok\u00e9mon In') + guidedBtn('swap', r.winner, 'Send a Different Pok\u00e9mon');
+                    if (guidedIControl(r.winner) && guidedSlotKind(r.winner) === 'player') { const wm = getBattleSlotMember(r.winner), wrec = getBattleRecordStore(), stuck = !!(wm && battleMemberEscapeLocked(wrec, wm)); buttons += guidedBtn('keep', r.winner, 'Keep Pok\u00e9mon In') + guidedBtn('swap', r.winner, 'Send a Different Pok\u00e9mon', stuck, stuck ? 'Switchout blocked by ' + battleEscapeLockName(wrec, wm) : ''); }
                 } else if (r.step === 'send') {
                     const lm = getBattleSlotMember(r.loser);
                     text = `${guidedSideLabel(r.loser)} needs a new Pok\u00e9mon.`;
@@ -17487,7 +17495,7 @@
                 if (here && !record.noSleep) battleAddStatusTask(record, { kind: 'set', uid, status: 'sleep', replace: false, why: 'Yawn' });
             });
         }
-        let battleStatusTaskLocal = new Set(), battleStatusTaskShowing = null;
+        let battleStatusTaskLocal = new Set(), battleStatusTaskShowing = null, battleStatusTaskOverlayKey = null;
         function battleStatusMyId() { return lobbyState.role === null ? 'solo' : (getMyLobbyPlayerId() || 'host'); }
         function battleStatusTaskKey(t) { return t.kind === 'uproar' ? t.id + '|' + battleStatusMyId() : t.id; }
         function battleAddEndForms(record) { // the Battle ends right after this Round (one side ran out of Pok\u00e9mon): the end-of-Round form changes (Aura Wheel) still happen
@@ -17622,6 +17630,15 @@
             }
             if (t.kind === 'set') {
                 const why = battleStatusWhy(member, index, t.status, !!t.replace);
+                if (t.overlay) { // the Status corner overlay, with the Status already chosen (or a toast when it can't be given)
+                    if (member.fainted) { battleStatusTaskFinish(key); return; }
+                    if (why) { showGameToast(`${name(member)} can\u2019t gain ${battleStatusName(t.status)}: ${why}`); battleStatusTaskFinish(key); return; }
+                    battleStatusTaskOverlayKey = key;
+                    openTeamStatusOverlay(index);
+                    selectPendingTeamStatus(t.status);
+                    if (Number.isFinite(t.counter)) { pendingTeamStatusCounter = t.counter; renderTeamStatusDisplay(); }
+                    return;
+                }
                 const cnt = Number.isFinite(t.counter) ? ` with ${t.counter} Status Counter${t.counter === 1 ? '' : 's'}` : '';
                 if (why && t.replace) { // Rest: the old Status is discarded even when Sleep can't be applied
                     if (!member.status || member.status === 'none') { battleStatusTaskFinish(key); return; }
@@ -18612,7 +18629,7 @@
         }
         function battleMoveStrengthBonus(slotName, moveName) { // { label, bonus } when the Move's own condition is met
             const test = BATTLE_STRENGTH_MOVES[moveName];
-            return (test && test(slotName)) ? { label: moveName, bonus: BATTLE_STRENGTH_AMOUNT[moveName] || 1 } : null;
+            return (test && test(slotName)) ? { label: moveName === 'Order Up' ? 'Tatsugiri on Team' : moveName, bonus: BATTLE_STRENGTH_AMOUNT[moveName] || 1 } : null;
         }
         function battleConditionBoostActive(slotName, moveName) { // decided when the Attack Roll was made (stored with the roll), for this Round only
             const half = battleDiceResults[slotName];
@@ -18680,6 +18697,20 @@
             record.typeOverride[uid] = types;
             if (typeof setTimeout === 'function' && typeof battleSyncTypeBadges === 'function') setTimeout(battleSyncTypeBadges, 0); // the slot card shows the new Type at once
         }
+        const BATTLE_EFFECT_STATUS = { conf_self: 'confused', conf_opp: 'confused', burn: 'burned', freeze: 'frozen', pois: 'poisoned', sleep: 'sleep', para: 'paralyzed', curse: 'cursed' };
+        function battleAutoStatusTasks(record, slotName, side) { // Guided Rounds: a Move Effect that gives a Status Condition (wconf, bconf, bburn, bsleep...) opens the target's Status overlay with it chosen, once the effect applies
+            if (!record || !guidedState() || !EFFECTS_DATA || !EFFECTS_DATA.effects) return;
+            const mv = battleCalcMoveName[slotName];
+            if (!mv) return;
+            const target = side === 'self' ? getBattleSlotMember(slotName) : getBattleSlotMember(getBattleOpposingSlotName(slotName));
+            if (!target || target.fainted) return;
+            getBattleActiveMoveEffects(slotName).forEach(e => {
+                const status = BATTLE_EFFECT_STATUS[e.id], def = EFFECTS_DATA.effects[e.id];
+                if (!status || !def || def.side !== side) return;
+                const uid = ensureMemberUid(target);
+                battleAddStatusTask(record, { kind: 'set', uid, status, replace: false, overlay: true, why: mv, id: record.round + '|set|' + uid + '|' + status + '|' + slotName });
+            });
+        }
         function battleApplyLastingEffects(record, slotName, only, delayed) { // the side's Move Effects have applied (or its Attack Roll was made): idempotent. only: 'blockitem' | 'lock' | null (both). delayed: the end-of-Round pass for a target that had Priority
             if (!record || !slotName) return;
             const member = getBattleSlotMember(slotName), target = getBattleSlotMember(getBattleOpposingSlotName(slotName));
@@ -18706,11 +18737,15 @@
                 if (mv === 'No Retreat') { if (!record.noRetreat || typeof record.noRetreat !== 'object') record.noRetreat = {}; if (record.noRetreat[selfUid] === undefined) record.noRetreat[selfUid] = selfUid; } // can't be switched out for the rest of the Battle (ends when it Faints)
                 if (mv === 'G-Max Wind Rage') record.noField = true;
                 if (mv === 'G-Max Stonesurge') { if (!record.stealthExempt || typeof record.stealthExempt !== 'object') record.stealthExempt = {}; record.stealthExempt[selfUid] = true; }
-                if (mv === 'Perish Song') battleAddStatusTask(record, { kind: 'set', uid: selfUid, status: 'cursed', replace: false, why: 'Perish Song' });
+                if (mv === 'Perish Song') battleAddStatusTask(record, { kind: 'set', uid: selfUid, status: 'cursed', replace: false, why: 'Perish Song', overlay: true });
+                battleAutoStatusTasks(record, slotName, 'self');
                 if (mv === 'Uproar' && !record.noSleep) { record.noSleep = true; battleAddStatusTask(record, { kind: 'uproar' }); }
                 if (mv === 'Odor Sleuth') {
                     if (!record.odorSleuth || typeof record.odorSleuth !== 'object') record.odorSleuth = {};
-                    if (record.odorSleuth[selfUid] === undefined) record.odorSleuth[selfUid] = record.round;
+                    if (record.odorSleuth[selfUid] === undefined) {
+                        record.odorSleuth[selfUid] = record.round;
+                        setTimeout(() => { ['attacker', 'defender'].forEach(s => { try { renderBattleCalcReadout(s); } catch (err) { /* readout not on screen */ } }); }, 0); // the Weak / Immune line goes at once
+                    }
                 }
             }
             if (!member || !target) return;
@@ -18720,6 +18755,7 @@
             if (!only || only === 'attach') battleApplyAttachSwap(record, slotName);
             if (!only || only === 'restrict') battleApplyRestrictions(record, slotName, 'effects'); // Torment, G-Max Meltdown, Encore (a Move's effects: Protection holds them back)
             if (!only || only === 'status') {
+                battleAutoStatusTasks(record, slotName, 'opponent');
                 const smv = battleCalcMoveName[slotName];
                 if (smv === 'Yawn') { if (!record.yawn || typeof record.yawn !== 'object') record.yawn = {}; if (record.yawn[dst] === undefined) record.yawn[dst] = record.round; }
                 if (smv === 'Psycho Shift') battleAddStatusTask(record, { kind: 'shift', uid: src, target: dst });
