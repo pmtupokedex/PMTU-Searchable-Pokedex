@@ -16753,6 +16753,7 @@
                     r.step = 'send'; return '';
                 case 'swap':
                     if (g.phase !== 'replace' || !r || r.step !== 'winner' || r.winner !== slot || g.pending) return 'Not your decision right now.';
+                    if (ctx.escapeLocked && ctx.escapeLocked(slot)) return 'This Pok\u00e9mon can\u2019t be switched out (No Retreat / Escape Prevention).';
                     g.pending = { kind: 'swapWinner', slot, fromUid: ctx.occupantUid(slot) }; return '';
                 case 'switchfail':
                     if (g.pending && g.pending.slot === slot) g.pending.failed = true; return '';
@@ -17059,6 +17060,7 @@
                 reveal: guidedRevealCards,
                 burnCard: guidedBurnCard,
                 occupantUid: s => { const m = getBattleSlotMember(s); return m ? (m.uid || null) : null; },
+                escapeLocked: s => { const m = getBattleSlotMember(s); return !!(m && battleMemberEscapeLocked(getBattleRecordStore(), m)); },
                 switchOppPlan: guidedSwitchOppPlan,
                 switchSelfPlan: guidedSwitchSelfPlan,
                 captureBorrowed: guidedCaptureBorrowed,
@@ -17448,6 +17450,10 @@
             if (op === 'playcard') { if (isVirtualDecksEnabledForActiveSave()) beginBattleCardHandPlay(slot); else showBattleArenaNotice('Tap the Battle Card zone to play a card.'); return; }
             if (op === 'forfeit') { if (lobbyState.role === null) endBattle({ forfeit: true }); else requestBattlePhase('end'); return; }
             if (op === 'faint') { const idx = guidedSlotIndexVar(slot); if (idx !== null && idx !== undefined) faintTeamMember(idx); guidedScheduleTick(); renderGuidedBar(); return; }
+            if (op === 'swap') { // No Retreat / Escape Prevention: refuse right here, before any swap is set in motion (a Fainted Pok\u00e9mon can still be replaced)
+                const occ = getBattleSlotMember(slot), rec = getBattleRecordStore();
+                if (occ && battleMemberEscapeLocked(rec, occ)) { showBattleArenaNotice(`${getBattleMemberDisplay(occ).name || 'This Pok\u00e9mon'} can\u2019t be switched out (${battleEscapeLockName(rec, occ)}).`); return; }
+            }
             if (op === 'pickswap') { guidedOpenSwapPicker(slot); return; }
             if (op === 'pickprompt') { guidedRunPrompt(slot); return; }
             if (op === 'pickbecome') { guidedRunBecome(slot); return; }
