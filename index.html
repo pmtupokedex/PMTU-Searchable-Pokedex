@@ -16645,7 +16645,7 @@
             if (!now || now === p.fromUid) return false; // still waiting
             if (p.kind === 'switchOpp') { ctx.burnCard(p.slot); g.locked[p.slot] = false; g.resume = 'switch'; g.phase = 'moves'; } // its Battle Card is burned; the new Pok\u00e9mon picks a Move of its own
             else if (p.kind === 'switchSelf') { ctx.applyBorrowed(p.slot, p.move); g.borrowed[p.slot] = p.move ? { moveName: p.move.moveName, types: p.move.types || null } : null; }
-            else if (p.kind === 'swapWinner' && g.rep) { g.rep.step = 'send'; }
+            else if (p.kind === 'swapWinner' && g.rep) { g.rep.step = g.rep.saved ? 'next' : 'send'; }
             g.pending = null;
             return true;
         }
@@ -16660,14 +16660,15 @@
             if (!loser) return { step: 'next' }; // a tie: nobody faints
             const winner = loser === 'attacker' ? 'defender' : 'attacker';
             const base = { loser, winner, loserUid: ctx.occupantUid(loser), winnerUid: ctx.occupantUid(winner) };
+            if (outcome.saved) return Object.assign({ step: ctx.isNpc(loser) ? 'winner' : 'loser', saved: true }, base); // saved by its card: it stays in, but the usual keep-battling / winner-may-switch choices still come
             if (ctx.isNpc(loser) && !ctx.npcHasReplacement(loser)) return Object.assign({ step: 'over' }, base); // nothing queued behind it: the battle is won, nothing left to choose
             return Object.assign({ step: ctx.isNpc(loser) ? 'winner' : 'loser' }, base);
         }
         function guidedRepAdvance(g, ctx) {
             const r = g.rep;
             if (!r) { g.rep = { step: 'next' }; return true; }
-            if (r.step === 'winner' && ctx.isNpc(r.loser) && !ctx.npcHasReplacement(r.loser) && !g.pending) { r.step = 'over'; return true; } // nothing queued behind the loser: no keep / swap choice
-            if (r.step === 'winner' && ctx.isNpc(r.winner) && !g.pending) { r.step = 'send'; return true; } // an NPC winner has no choices to make
+            if (r.step === 'winner' && !r.saved && ctx.isNpc(r.loser) && !ctx.npcHasReplacement(r.loser) && !g.pending) { r.step = 'over'; return true; } // nothing queued behind the loser: no keep / swap choice
+            if (r.step === 'winner' && ctx.isNpc(r.winner) && !g.pending) { r.step = r.saved ? 'next' : 'send'; return true; } // an NPC winner has no choices to make
             if (r.step === 'send' && !g.pending) {
                 if (ctx.isNpc(r.loser)) { r.step = ctx.npcHasReplacement(r.loser) ? 'next' : 'over'; return true; }
                 const now = ctx.occupantUid(r.loser);
@@ -16720,7 +16721,7 @@
                         if (g.fxDone.attacker && g.fxDone.defender) {
                             const user = ctx.switchSelfPlan(g.switchedSelf);
                             if (user) { g.switchedSelf[user] = true; g.pending = { kind: 'switchSelf', slot: user, fromUid: ctx.occupantUid(user), move: ctx.captureBorrowed(user) }; moved = true; }
-                            else { g.phase = 'rolls'; moved = true; }
+                            else { if (ctx.effectsPhaseDone) ctx.effectsPhaseDone(g); g.phase = 'rolls'; moved = true; }
                         }
                     }
                 } else if (g.phase === 'rolls') {
@@ -16760,6 +16761,11 @@
                     if (g.phase !== 'cards') return 'That\u2019s only for the Battle Card phase.';
                     if (ctx.cardPlaced(slot)) return 'A Battle Card is already played.';
                     g.skipped[slot] = true; return '';
+                case 'saved': // the loser's attached card (Potion) revived it as it would have fainted: it stays in, nothing faints this Round
+                    if ((g.phase !== 'cleanup' && g.phase !== 'replace') || !g.outcome || g.outcome.loser !== slot) return 'Not ready for that yet.';
+                    g.outcome.saved = true;
+                    if (g.phase === 'replace' && g.rep && g.rep.loser === slot && g.rep.step !== 'next' && !g.rep.saved) g.rep = guidedRepStart(g.outcome, ctx); // it was already asked to send a new one: ask the keep-battling / switch questions instead
+                    return '';
                 case 'keeproll':
                     if (g.phase !== 'rolls' || !ctx.bothRolled()) return 'Not ready for that yet.';
                     if (!g.rollsDone) g.rollsDone = { attacker: false, defender: false };
@@ -16793,7 +16799,7 @@
                     r.step = 'winner'; return '';
                 case 'keep':
                     if (g.phase !== 'replace' || !r || r.step !== 'winner' || r.winner !== slot) return 'Not your decision right now.';
-                    r.step = 'send'; return '';
+                    r.step = r.saved ? 'next' : 'send'; return '';
                 case 'swap':
                     if (g.phase !== 'replace' || !r || r.step !== 'winner' || r.winner !== slot || g.pending) return 'Not your decision right now.';
                     if (ctx.escapeLocked && ctx.escapeLocked(slot)) return 'This Pok\u00e9mon can\u2019t be switched out (No Retreat / Escape Prevention).';
@@ -17121,6 +17127,7 @@
                 effectsNeedManual: s => !!guidedEffectsManualReason(s),
                 needsBecome: guidedBecomeNeeded,
                 noteEffectsApplied: guidedNoteEffectsApplied,
+                effectsPhaseDone: guidedJealousyFinal,
                 revertLasting: guidedRevertLasting,
                 makePrompts: guidedMakePrompts,
                 noteRevived: guidedNoteRevived,
@@ -17281,7 +17288,12 @@
                 const lm = getBattleSlotMember(g.outcome.loser), idx = guidedSlotIndexVar(g.outcome.loser);
                 if (lm && !lm.fainted && idx !== null && idx !== undefined) {
                     const fkey = `${roundKey}:${g.outcome.loser}:${ensureMemberUid(lm)}`;
-                    if (fkey !== guidedFaintKey) { guidedFaintKey = fkey; faintTeamMember(idx); renderGuidedBar(); }
+                    if (fkey !== guidedFaintKey) {
+                        guidedFaintKey = fkey; faintTeamMember(idx);
+                        const after = getBattleSlotMember(g.outcome.loser);
+                        if (after && !after.fainted) guidedOp('saved', g.outcome.loser); // a Potion saved it: tell the game, so nobody is asked to mark it Fainted
+                        renderGuidedBar();
+                    }
                 }
             }
             if (g.phase === 'cards' && isVirtualDecksEnabledForActiveSave()) { // no Battle Cards in hand: skipped automatically
@@ -17400,14 +17412,14 @@
                 else text = 'Roll your Attack Dice. When both sides have rolled, the totals decide the round. ' + status(s => (battleDiceResults[s] && battleDiceResults[s].attack && battleDiceResults[s].attack.length) ? 'rolled' : 'not rolled');
             } else if (g.phase === 'cleanup') {
                 const o = g.outcome || {};
-                text = o.loser ? (o.tie ? `The totals are tied (${o.totals.attacker} each), and a wild Pok\u00e9mon always loses a tie: ${guidedSideLabel(o.loser)} faints. ` : `${guidedSideLabel(o.loser)} has the lower total (${o.totals.attacker} vs ${o.totals.defender}) and faints. `) : 'The totals are tied: nobody faints. ';
+                text = o.loser ? (o.tie ? `The totals are tied (${o.totals.attacker} each), and a wild Pok\u00e9mon always loses a tie: ${guidedSideLabel(o.loser)} faints. ` : (o.saved ? `${guidedSideLabel(o.loser)} has the lower total (${o.totals.attacker} vs ${o.totals.defender}), but its attached card saved it: it stays in the battle and nobody faints. ` : `${guidedSideLabel(o.loser)} has the lower total (${o.totals.attacker} vs ${o.totals.defender}) and faints. `)) : 'The totals are tied: nobody faints. ';
                 text += 'Do your upkeep (pulsing badges: Poison, Burn, Curse, K.O.), then continue. ' + status(s => g.cleanDone[s] ? 'ready' : 'cleaning up');
-                if (o.loser && guidedIControl(o.loser)) { const lm = getBattleSlotMember(o.loser); if (lm && !lm.fainted) buttons += guidedBtn('faint', o.loser, `Mark ${(getBattleMemberDisplay(lm).name || 'Pok\u00e9mon')} Fainted`); }
+                if (o.loser && !o.saved && guidedIControl(o.loser)) { const lm = getBattleSlotMember(o.loser); if (lm && !lm.fainted) buttons += guidedBtn('faint', o.loser, `Mark ${(getBattleMemberDisplay(lm).name || 'Pok\u00e9mon')} Fainted`); }
                 mine.forEach(s => { if (!g.cleanDone[s]) buttons += guidedBtn('cleandone', s, `${s === 'attacker' ? 'Attacker' : 'Defender'}: continue`); });
             } else if (g.phase === 'replace') {
                 const r = g.rep || { step: 'next' };
                 if (r.step === 'loser') {
-                    text = `${guidedSideLabel(r.loser)} lost the round. Forfeit the battle, or keep battling?`;
+                    text = r.saved ? `${guidedSideLabel(r.loser)} lost the round, but its attached card saved it. Forfeit the battle, or keep battling?` : `${guidedSideLabel(r.loser)} lost the round. Forfeit the battle, or keep battling?`;
                     if (guidedIControl(r.loser)) buttons += guidedBtn('continue', r.loser, 'Keep Battling') + `<button type="button" class="filter-btn exclude game-guided-btn" data-op="forfeit" data-slot="${r.loser}">Forfeit</button>`;
                 } else if (r.step === 'winner') {
                     text = `${guidedSideLabel(r.winner)} won the round. Keep this Pok\u00e9mon in, or send a different one?`;
@@ -17533,7 +17545,7 @@
                 const mv = battleCalcMoveName[slot], member = getBattleSlotMember(slot), oppSlot = getBattleOpposingSlotName(slot), opp = getBattleSlotMember(oppSlot);
                 if (!mv || !member) return;
                 if (/^Aura Wheel/.test(mv) && !member.fainted && /^Morpeko/i.test(member.name || '')) battleAddStatusTask(record, { kind: 'form', uid: ensureMemberUid(member), why: 'Aura Wheel' }); // Struggle replaced the name if the Move couldn't be used
-                if (mv === 'Rest' && !member.fainted) battleAddStatusTask(record, { kind: 'set', uid: ensureMemberUid(member), status: 'sleep', counter: 2, replace: true, why: 'Rest' });
+                if (mv === 'Rest' && !member.fainted) battleAddStatusTask(record, { kind: 'set', uid: ensureMemberUid(member), status: 'sleep', counter: 2, replace: true, overlay: true, why: 'Rest' });
                 if (!opp || opp.fainted || battleShieldAgainst(oppSlot) === 'prot') return; // Protection ignores them; Priority only delays them to here
                 if (mv === 'Smelling Salts' && opp.status) battleAddStatusTask(record, { kind: 'clear', uid: ensureMemberUid(opp), only: null, why: 'Smelling Salts' });
                 if (mv === 'Wake-Up Slap' && opp.status === 'sleep') battleAddStatusTask(record, { kind: 'clear', uid: ensureMemberUid(opp), only: 'sleep', why: 'Wake-Up Slap' });
@@ -17542,7 +17554,7 @@
                 if (record.yawn[uid] !== record.round) return;
                 delete record.yawn[uid];
                 const here = ['attacker', 'defender'].some(sl => { const m = getBattleSlotMember(sl); return !!m && m.uid === uid && !m.fainted; }); // switched out: the Sleep is lost
-                if (here && !record.noSleep) battleAddStatusTask(record, { kind: 'set', uid, status: 'sleep', replace: false, why: 'Yawn' });
+                if (here && !record.noSleep) battleAddStatusTask(record, { kind: 'set', uid, status: 'sleep', replace: false, overlay: true, why: 'Yawn' });
             });
         }
         let battleStatusTaskLocal = new Set(), battleStatusTaskShowing = null, battleStatusTaskOverlayKey = null;
@@ -17668,7 +17680,9 @@
             if (t.kind === 'uproar') {
                 const sleepers = battleStatusOwnMembers().filter(x => x.member.status === 'sleep');
                 if (!sleepers.length) { battleStatusTaskFinish(key); return; }
-                boardFrontierShow('Uproar', 'Discard the Sleep Status card from: ' + sleepers.map(x => name(x.member)).join(', ') + '. No Pok\u00e9mon can gain Sleep for the rest of the Battle.', btn('apply', 'Discard Sleep'));
+                sleepers.forEach(x => battleStatusClear(x.index, x.member)); // no prompt: the Sleep cards just go, and a toast says so
+                showGameToast('Uproar: ' + sleepers.map(x => name(x.member)).join(', ') + ' woke up' + '. No Pok\u00e9mon can gain Sleep for the rest of the Battle.');
+                battleStatusTaskFinish(key);
                 return;
             }
             if (!found) { battleStatusTaskFinish(key); return; }
@@ -17680,7 +17694,7 @@
             }
             if (t.kind === 'set') {
                 const why = battleStatusWhy(member, index, t.status, !!t.replace);
-                if (t.overlay) { // the Status corner overlay, with the Status already chosen (or a toast when it can't be given)
+                if (t.overlay && !(why && t.replace)) { // (Rest that can't give Sleep still discards the old card: the plain prompt below) the Status corner overlay, with the Status already chosen (or a toast when it can't be given)
                     if (member.fainted) { battleStatusTaskFinish(key); return; }
                     if (why) { showGameToast(`${name(member)} can\u2019t gain ${battleStatusName(t.status)}: ${why}`); battleStatusTaskFinish(key); return; }
                     battleStatusTaskOverlayKey = key;
@@ -17702,7 +17716,10 @@
             }
             if (t.kind === 'clear') {
                 if (!member.status || (t.only && member.status !== t.only)) { battleStatusTaskFinish(key); return; }
-                boardFrontierShow(t.why, `${name(member)} discards its ${battleStatusName(member.status)} Status card.`, btn('apply', 'Discard'));
+                const had = battleStatusName(member.status);
+                battleStatusClear(index, member); // no prompt: the Status card is discarded and a toast says so
+                showGameToast(`${t.why}: ${name(member)} discarded its ${had} Status card.`);
+                battleStatusTaskFinish(key);
                 return;
             }
             if (t.kind === 'shift') {
@@ -17736,7 +17753,7 @@
                 if (c && c.member && c.member.status) {
                     const st = c.member.status;
                     battleStatusClear(c.index, c.member);
-                    const task = { kind: 'set', uid: sh.tgtUid, status: st, replace: false, why: 'Psycho Shift', id: rec.round + '|shiftset|' + sh.tgtUid };
+                    const task = { kind: 'set', uid: sh.tgtUid, status: st, replace: false, overlay: true, why: 'Psycho Shift', id: rec.round + '|shiftset|' + sh.tgtUid };
                     if (lobbyState.role === 'guest') { if (lobbyState.hostConn && lobbyState.hostConn.open) lobbyState.hostConn.send({ type: 'battle-status-task-add', task }); }
                     else { battleAddStatusTask(rec, task); if (lobbyState.role === 'host') broadcastBattleArenaState(); }
                 }
@@ -18526,13 +18543,40 @@
             const rec = getBattleRecordStore(), member = getBattleSlotMember(slotName), na = rec && rec.nextAdv && member && member.uid && rec.nextAdv[member.uid];
             return !!(na && na.round === rec.round);
         }
+        let battleJealousyBusy = false;
+        function battlePoolDropsLowest(slotName) { // the final Attack Dice pool has more than one die and its lowest die (dice) will be dropped: that is Advantage (Disadvantage that cancels it counts against it)
+            if (battleJealousyBusy) return false; // Burning Jealousy on both sides: no circular look-up (Burned doesn't change dice anyway)
+            battleJealousyBusy = true;
+            try {
+                const adv = getBattleDiceAdvantage(slotName);
+                if (adv.mode !== 'adv') return false;
+                const counts = effectiveBattleDiceCounts(slotName);
+                return BATTLE_DICE.reduce((sum, d) => sum + (counts[d.key] || 0), 0) > 1;
+            } finally { battleJealousyBusy = false; }
+        }
+        function guidedJealousyFinal(g) { // end of phase 3: every effect has applied, so the opponent's final dice pool is known. Burning Jealousy burns it if it will drop its lowest dice
+            const rec = getBattleRecordStore();
+            if (!rec) return;
+            const hits = ['attacker', 'defender'].filter(slot => {
+                if (battleCalcMoveName[slot] !== 'Burning Jealousy') return false;
+                const opp = getBattleOpposingSlotName(slot), foe = getBattleSlotMember(opp);
+                return !!foe && !foe.fainted && !battleShieldAgainst(opp) && battlePoolDropsLowest(opp);
+            });
+            if (!hits.length) return;
+            if (!rec.jealousy || rec.jealousy.round !== rec.round) rec.jealousy = { round: rec.round };
+            hits.forEach(slot => { rec.jealousy[slot] = true; battleAutoStatusTasks(rec, slot, 'opponent'); });
+        }
         function battleConditionalGrants(slotName, forMove) {
             const mv = forMove || battleCalcMoveName[slotName];
             const base = battleMoveEffectsBase(slotName, forMove), out = battleLayer0Grants(slotName, mv, base).concat(battleStealGrants(slotName, mv), battleReflectGrants(slotName, mv), battleImposedGrants(slotName, forMove));
             if (!mv || !BATTLE_GRANT_MOVES.includes(mv)) return out;
             if (mv === 'Burning Jealousy') { // when the opponent receives Advantage this Round, it gains Burned
                 const opp = getBattleOpposingSlotName(slotName);
-                if (!battleShieldAgainst(opp) && battleSideReceivesAdvantage(opp)) out.push({ id: 'burn', code: 'jealousy' });
+                if (!battleShieldAgainst(opp)) {
+                    const rec = getBattleRecordStore();
+                    const yes = guidedState() ? !!(rec && rec.jealousy && rec.jealousy.round === rec.round && rec.jealousy[slotName]) : battlePoolDropsLowest(opp); // Guided Rounds decide it once, at the end of the Effects phase
+                    if (yes) out.push({ id: 'burn', code: 'jealousy' });
+                }
             }
             return out;
         }
@@ -18758,6 +18802,7 @@
             getBattleActiveMoveEffects(slotName).forEach(e => {
                 const status = BATTLE_EFFECT_STATUS[e.id], def = EFFECTS_DATA.effects[e.id];
                 if (!status || !def || def.side !== side) return;
+                if (e.code === 'jealousy' && !(record.jealousy && record.jealousy.round === record.round)) return;
                 const uid = ensureMemberUid(target);
                 battleAddStatusTask(record, { kind: 'set', uid, status, replace: false, overlay: true, why: mv, id: record.round + '|set|' + uid + '|' + status + '|' + slotName });
             });
