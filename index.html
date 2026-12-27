@@ -15182,7 +15182,34 @@
             }
             return false;
         }
+        // ---- One shared pulse: every white pulse in the arena / team tracker runs on the same 1.4s beat, started on the same global clock so they never drift out of step ----
+        const PULSE_PERIOD_MS = 1400, PULSE_ANIMATIONS = { 'game-cards-resolve-pulse': 1, 'game-btn-pulse': 1, 'game-battle-next-round-hint': 1 };
+        function syncPulseAnimations() {
+            try {
+                const now = document.timeline && document.timeline.currentTime;
+                if (now === null || now === undefined || !document.getAnimations) return;
+                const boundary = now - (now % PULSE_PERIOD_MS);
+                document.getAnimations().forEach(a => {
+                    if (!PULSE_ANIMATIONS[a.animationName] || a.playState === 'finished') return;
+                    const st = a.startTime;
+                    if (st !== null && st !== undefined) { const ph = ((st % PULSE_PERIOD_MS) + PULSE_PERIOD_MS) % PULSE_PERIOD_MS; if (ph < 1 || PULSE_PERIOD_MS - ph < 1) return; } // already on the beat
+                    a.startTime = boundary;
+                });
+            } catch (err) { /* the pulse just stays as it is */ }
+        }
+        (function initPulseSync() {
+            let queued = false;
+            const queue = () => { if (queued) return; queued = true; requestAnimationFrame(() => requestAnimationFrame(() => { queued = false; syncPulseAnimations(); })); };
+            const start = () => { try { new MutationObserver(queue).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); queue(); } catch (err) { /* no observer: pulses run unsynced */ } };
+            if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
+        })();
+        function battleEffectRollNeeded(slot) { // Guided Rounds, Move Effects phase: this side still has to roll the Effect Die (or roll it again, Ice Fang ...)
+            const g = guidedState();
+            if (!g || g.phase !== 'effects' || (g.fxDone && g.fxDone[slot]) || !battleCalcMoveName[slot]) return false;
+            return !!(guidedEffectsRollPending(slot) || battleExtraRollPending(slot));
+        }
         function updateStatusAttentionBadges() {
+            document.querySelectorAll('.game-battle-roll-effect-btn').forEach(el => { try { el.classList.toggle('roll-needed', battleEffectRollNeeded(el.dataset.battleSlot)); } catch (err) { el.classList.remove('roll-needed'); } });
             document.querySelectorAll('.game-team-slot-status').forEach(el => {
                 if (el.dataset.index === undefined) return;
                 const idx = parseTeamSlotIndex(el.dataset.index);
