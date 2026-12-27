@@ -11721,6 +11721,7 @@
             member.status = statusId === 'none' ? null : statusId;
             member.statusCounter = config ? counter : undefined;
             member.statusCardSide = STATUS_TWO_SIDED[statusId] ? (side === 2 ? 2 : 1) : undefined;
+            statusNoteGained(member, prevStatusForFlute);
             persistTeamSlotChange(index);
             if (statusId === 'sleep' && prevStatusForFlute !== 'sleep') fluteSleepCheck(index);
         }
@@ -12952,6 +12953,7 @@
             const config = STATUS_COUNTER_CONFIG[statusId];
             member.statusCounter = config ? config.default : undefined;
             member.statusCardSide = STATUS_TWO_SIDED[statusId] ? 1 : undefined;
+            statusNoteGained(member, prevDetailStatus);
             if (activeSaveSlot !== null) persistGameSaves();
             else if (activeGuestSaveId !== null) persistGameGuestSaves();
             markUnsavedProgressChanged();
@@ -15127,6 +15129,11 @@
         const STATUS_ATTN_AFTER_ROLLS = ['poisoned', 'cursed', 'burned']; // upkeep comes once both sides have rolled their Attack Dice
         const statusAttnAcked = new WeakMap(); // member -> { key: battle + round, status, rolled: were both Attack Dice already rolled }
         function statusAttnRoundKey() { return battleRecord ? battleRecord.id + ':' + battleRecord.round : ''; }
+        function statusNoteGained(member, prevStatus) { // a Status was just given: its upkeep (the badge pulse) starts next Round, not in the Round it arrived in
+            if (!member || !member.status) return;
+            if (prevStatus === member.status) return; // the same card, flipped or recounted
+            if (battleInProgress) member.statusRound = statusAttnRoundKey(); else delete member.statusRound;
+        }
         function statusAttnBothRolled() {
             const a = battleDiceResults.attacker && battleDiceResults.attacker.attack;
             const d = battleDiceResults.defender && battleDiceResults.defender.attack;
@@ -15169,6 +15176,7 @@
         function statusNeedsAttentionRaw(member, index) {
             if (!member || !member.status || member.fainted || !battleInProgress) return false;
             if (!statusInMyArena(index)) return false;
+            if (member.statusRound && member.statusRound === statusAttnRoundKey()) return false; // it arrived this Round: nothing to do about it until the next one
             const ack = statusAttnAcked.get(member);
             if (ack && ack.key === statusAttnRoundKey() && ack.status === member.status) { // already seen to this Round
                 if (!STATUS_ATTN_AFTER_ROLLS.includes(member.status) || ack.rolled) return false; // a look before the dice were rolled doesn't count for those
@@ -17649,6 +17657,7 @@
             member.statusCounter = config ? (Number.isFinite(counter) ? counter : config.default) : undefined;
             member.statusCardSide = STATUS_TWO_SIDED[statusId] ? 1 : undefined;
             member.statusPulseAt = Date.now();
+            statusNoteGained(member, prev);
             battleStatusPersist(index);
             if (statusId === 'sleep' && prev !== 'sleep' && typeof index === 'number') fluteSleepCheck(index);
             return true;
@@ -19318,6 +19327,7 @@
             member.statusCounter = STATUS_COUNTER_CONFIG.sleep.default; // as when Sleep is picked by hand: the player rolls the Status Die themselves and flips the card
             member.statusCardSide = 1;
             member.statusPulseAt = Date.now(); // the corner badge pulses for a moment (see buildStatusBadge())
+            statusNoteGained(member, null);
             return true;
         }
 
