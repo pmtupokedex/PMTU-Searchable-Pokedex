@@ -8353,7 +8353,7 @@
                 if (!st.rerolls) st.rerolls = { attacker: 0, defender: 0 };
                 const entry = st[slot];
                 const grant = getBattleRerollGrant(collectBattleBonusCards(entry && entry.member, getBattleCardsStore()[slot]));
-                const reason = getBattleRerollBlockReason(grant, st.rerolls[slot], half.attack) || guidedRerollBlock(st.record && st.record.guided, s => st[s] && st[s].member);
+                const reason = getBattleRerollBlockReason(grant, st.rerolls[slot], half.attack) || guidedRerollBlock(st.record && st.record.guided, s => st[s] && st[s].member, slot);
                 if (reason) {
                     sendBattleNotice(peerKey, reason);
                     broadcastBattleArenaState();
@@ -11651,6 +11651,8 @@
             const overlay = document.getElementById('game-team-status-overlay'), title = document.getElementById('game-team-status-title');
             if (overlay) overlay.classList.add('status-auto');
             if (title) title.textContent = name + ' ' + (STATUS_AUTO_MESSAGES[statusId] || 'gained a Status Condition.');
+            const who = document.getElementById('game-team-status-who');
+            if (who && who.textContent.indexOf(' \u2014 ') >= 0) who.textContent = who.textContent.split(' \u2014 ')[0]; // the message names the Pok\u00e9mon already
         }
 
         function closeTeamStatusOverlay() {
@@ -16250,7 +16252,7 @@
         function rerollBattleAttackDice(slotName) {
             if (!guardBattleDiceAction(slotName, 'reroll')) return;
             const grant = getBattleRerollGrant(getBattleBonusCards(slotName));
-            const reason = getBattleRerollBlockReason(grant, battleRerollsUsed[slotName], battleDiceResults[slotName].attack) || guidedRerollBlock(guidedState(), getBattleSlotMember);
+            const reason = getBattleRerollBlockReason(grant, battleRerollsUsed[slotName], battleDiceResults[slotName].attack) || guidedRerollBlock(guidedState(), getBattleSlotMember, slotName);
             if (reason) { showBattleArenaNotice(reason); return; }
             if (lobbyState.role !== null) { requestBattleDice(slotName, { action: 'reroll-attack' }); berryUseAfterReroll(slotName, grant); return; }
             battleDiceResults[slotName].attack = applyBattleAdvantageDrop(slotName, generateBattleAttackRolls(countBattleDiceFromRolls(battleDiceResults[slotName].attack)), battleDiceCounts[slotName]);
@@ -16371,7 +16373,9 @@
                 const left = Math.max(0, rerollGrant.allowed - (battleRerollsUsed[slotName] | 0));
                 const hasRoll = !!(results.attack && results.attack.length);
                 const cost = rerollGrant.penalty ? ` \u2212${rerollGrant.penalty}` : '';
-                rerollBtn = `<button class="filter-btn game-battle-reroll-attack-btn" data-battle-slot="${slotName}"${(left <= 0 || !hasRoll) ? ' disabled' : ''}>Reroll (${escapeHtml(rerollGrant.label)}${cost} \u00b7 ${left} left)</button>`;
+                const gst = guidedState(), closed = !!(gst && (gst.phase !== 'rolls' || !statusAttnBothRolled() || (gst.rollsDone && gst.rollsDone[slotName]))); // Guided: rerolls live in the moment after both sides have rolled
+                rerollBtn = `<button class="filter-btn game-battle-reroll-attack-btn" data-battle-slot="${slotName}"${(left <= 0 || !hasRoll || closed) ? ' disabled' : ''}>Reroll (${escapeHtml(rerollGrant.label)}${cost} \u00b7 ${left} left)</button>`;
+                if (gst && gst.phase === 'rolls' && statusAttnBothRolled() && !(gst.rollsDone && gst.rollsDone[slotName]) && left > 0) rerollBtn += `<button class="filter-btn game-battle-keep-roll-btn" data-battle-slot="${slotName}"${guidedIControl(slotName) ? '' : ' disabled'}>Keep This Roll</button>`;
             }
             const effectRolled = results.effect !== null && results.effect !== undefined;
             const lensHtml = getBattleItemOptions(slotName)
@@ -16566,6 +16570,7 @@
                 become: { attacker: null, defender: null },       // Mimic / Sketch / Transform / Metronome / Nature Power / Sleep Talk: 'pending' until the Move has turned into the other one (null until that side's turn in the effects phase), then 'done'
                 prompts: { attacker: null, defender: null },      // Revival / Status Heal choices: { revival, heal } = 'pending' | 'done' (null until that side's turn in the effects phase)
                 cleanDone: { attacker: false, defender: false },
+                rollsDone: { attacker: false, defender: false },  // finished with the Attack Rolls: kept the roll, or had no reroll to use (the result is decided when both are)
                 pending: null,                                    // a Switchout waiting for the Pok\u00e9mon to be swapped: { kind, slot, fromUid, ... }
                 borrowed: { attacker: null, defender: null },     // Switchout (Self): the Move the new Pok\u00e9mon uses, and the original's types (STAB)
                 resume: null,                                     // after Switchout (Opponent) the switched-in side re-picks, then play resumes here
@@ -16584,19 +16589,25 @@
         }
 
         const GUIDED_GATES = { attackDie: ['rolls'], effectDie: ['switch', 'effects'], statusDie: ['moves', 'cards', 'switch', 'effects', 'rolls', 'cleanup', 'replace'], // the Status Die is upkeep (Paralyzed, Sleep, Frozen): it starts the Round, so it is open in every phase
-                                   counts: ['effects', 'rolls'], exclude: ['rolls', 'cleanup'], reroll: ['rolls', 'cleanup', 'replace'], item: ['moves', 'cards', 'switch', 'effects'] };
+                                   counts: ['effects', 'rolls'], exclude: ['rolls', 'cleanup'], reroll: ['rolls'], item: ['moves', 'cards', 'switch', 'effects'] };
         const GUIDED_GATE_TEXT = {
             attackDie: 'Attack Dice are rolled in the Attack Rolls phase.',
             effectDie: 'The Effect Die is rolled in the Move Effects phase.',
             counts: 'The dice are set up during Move Effects and Attack Rolls.',
             exclude: 'Dice can be kept or dropped after the Attack Rolls.',
-            reroll: 'A card\u2019s reroll can be used once the Attack Dice are rolled.',
+            reroll: 'A card\u2019s reroll can only be used right after both sides have rolled, before the Round\u2019s result is decided.',
             item: 'That can\u2019t be used in this phase.',
         };
         function guidedFirstRollFinal(g, half) { // Guided rounds: the first Attack Roll of the Round is the side's roll; only a card's reroll replaces it
             return (g && half && half.attack && half.attack.length) ? 'Your first Attack Roll is final for this Round. Only a card that grants a reroll can replace it.' : '';
         }
-        function guidedRerollBlock(g, memberOf) { // '' when a reroll can still change the Round's result; else why the result is already settled
+        function guidedRerollBlock(g, memberOf, slot) { // '' when a reroll can still change the Round's result; else why the result is already settled
+            if (g && g.phase === 'rolls') {
+                if (!statusAttnBothRolled()) return 'Rerolls come after both sides have rolled.';
+                if (slot && g.rollsDone && g.rollsDone[slot]) return 'This roll has been kept.';
+                return '';
+            }
+            if (g && (g.phase === 'cleanup' || g.phase === 'replace')) return 'Rerolls end once the Round\u2019s result is decided.';
             if (!g || (g.phase !== 'cleanup' && g.phase !== 'replace') || !g.outcome) return '';
             const lo = g.outcome.loser, m = lo && memberOf ? memberOf(lo) : null;
             if (m && m.fainted) return 'The Round is already settled: the Pok\u00e9mon that lost has fainted.';
@@ -16713,7 +16724,11 @@
                         }
                     }
                 } else if (g.phase === 'rolls') {
-                    if (ctx.bothRolled()) { g.outcome = ctx.computeOutcome(); g.phase = 'cleanup'; moved = true; }
+                    if (ctx.bothRolled()) { // a moment for reroll cards: a side with none to use is done at once; the result (and the faint) comes when both are
+                        if (!g.rollsDone) g.rollsDone = { attacker: false, defender: false };
+                        GUIDED_SLOTS.forEach(s => { if (!g.rollsDone[s] && !(ctx.rerollLeft && ctx.rerollLeft(s))) { g.rollsDone[s] = true; moved = true; } });
+                        if (g.rollsDone.attacker && g.rollsDone.defender) { g.outcome = ctx.computeOutcome(); g.phase = 'cleanup'; moved = true; }
+                    }
                 } else if (g.phase === 'cleanup') {
                     GUIDED_SLOTS.forEach(s => { if (!g.cleanDone[s] && ctx.isNpc(s)) { g.cleanDone[s] = true; moved = true; } });
                     if (g.cleanDone.attacker && g.cleanDone.defender) { g.phase = 'replace'; g.rep = guidedRepStart(g.outcome, ctx); moved = true; }
@@ -16745,6 +16760,10 @@
                     if (g.phase !== 'cards') return 'That\u2019s only for the Battle Card phase.';
                     if (ctx.cardPlaced(slot)) return 'A Battle Card is already played.';
                     g.skipped[slot] = true; return '';
+                case 'keeproll':
+                    if (g.phase !== 'rolls' || !ctx.bothRolled()) return 'Not ready for that yet.';
+                    if (!g.rollsDone) g.rollsDone = { attacker: false, defender: false };
+                    g.rollsDone[slot] = true; return '';
                 case 'fxdone':
                     if (g.phase !== 'effects' || g.pending) return 'Not ready for that yet.';
                     if (slot === 'defender' && !g.fxDone.attacker) return 'The Attacker\u2019s Move Effects come first.';
@@ -17057,6 +17076,13 @@
             const g = guidedState(), b = g && g.borrowed && g.borrowed[slotName];
             return (b && b.moveName === moveName && Array.isArray(b.types)) ? b.types : null;
         }
+        function guidedRerollLeft(slot) { // rerolls this side still has (cards' once-per-Battle rerolls); 0 when there is nothing to decide
+            if (guidedSlotKind(slot) !== 'player') return 0;
+            const grant = getBattleRerollGrant(getBattleBonusCards(slot));
+            if (!grant) return 0;
+            const used = (lobbyState.role === 'host' && hostBattleArenaState.rerolls) ? hostBattleArenaState.rerolls[slot] : battleRerollsUsed[slot];
+            return Math.max(0, grant.allowed - (used | 0));
+        }
         function guidedComputeOutcome() { // the lower Attack Total loses; a tie has no loser
             const totals = {};
             GUIDED_SLOTS.forEach(s => { const mv = battleCalcMoveName[s]; const b = mv ? computeBattleMoveBreakdown(s, mv, battleCalcBaseMove[s]) : null; totals[s] = b ? b.total : null; });
@@ -17088,6 +17114,7 @@
                 captureBorrowed: guidedCaptureBorrowed,
                 applyBorrowed: guidedApplyBorrowed,
                 bothRolled: statusAttnBothRolled,
+                rerollLeft: guidedRerollLeft,
                 computeOutcome: guidedComputeOutcome,
                 npcHasReplacement: guidedNpcHasReplacement,
                 nextRound: guidedDoNextRound,
@@ -17245,10 +17272,18 @@
             guidedBeginTeamPick();
         }
         let guidedExecKey = '';
+        let guidedFaintKey = '';
         function guidedOwnerTick() {
             const g = guidedState();
-            if (!g) { guidedExecKey = ''; return; }
+            if (!g) { guidedExecKey = ''; guidedFaintKey = ''; return; }
             const roundKey = statusAttnRoundKey();
+            if ((g.phase === 'cleanup' || g.phase === 'replace') && g.outcome && g.outcome.loser && guidedIControl(g.outcome.loser)) { // the Round's loser faints as the result is decided (rerolls are over by now); a Potion may save it, and it is only tried once
+                const lm = getBattleSlotMember(g.outcome.loser), idx = guidedSlotIndexVar(g.outcome.loser);
+                if (lm && !lm.fainted && idx !== null && idx !== undefined) {
+                    const fkey = `${roundKey}:${g.outcome.loser}:${ensureMemberUid(lm)}`;
+                    if (fkey !== guidedFaintKey) { guidedFaintKey = fkey; faintTeamMember(idx); renderGuidedBar(); }
+                }
+            }
             if (g.phase === 'cards' && isVirtualDecksEnabledForActiveSave()) { // no Battle Cards in hand: skipped automatically
                 GUIDED_SLOTS.forEach(slot => {
                     if (guidedSlotKind(slot) !== 'player' || !guidedIControl(slot) || g.skipped[slot] || (battleZones[slot] && battleZones[slot].battleCard) || guidedHandHasBattleCard()) return;
@@ -17361,7 +17396,8 @@
                     mine.forEach(s => { if (!g.fxDone[s] && guidedEffectsManualReason(s) === 'status') buttons += guidedBtn('fxdone', s, `${s === 'attacker' ? 'Attacker' : 'Defender'}\u2019s effects are done`, s === 'defender' && !g.fxDone.attacker); });
                 }
             } else if (g.phase === 'rolls') {
-                text = 'Roll your Attack Dice. When both sides have rolled, the totals decide the round. ' + status(s => (battleDiceResults[s] && battleDiceResults[s].attack && battleDiceResults[s].attack.length) ? 'rolled' : 'not rolled');
+                if (statusAttnBothRolled()) text = 'Both sides have rolled. A side with a reroll card can reroll now, or keep its roll. Once both are settled, the totals decide the round and the loser faints. ' + status(s => (g.rollsDone && g.rollsDone[s]) ? 'settled' : 'deciding about a reroll');
+                else text = 'Roll your Attack Dice. When both sides have rolled, the totals decide the round. ' + status(s => (battleDiceResults[s] && battleDiceResults[s].attack && battleDiceResults[s].attack.length) ? 'rolled' : 'not rolled');
             } else if (g.phase === 'cleanup') {
                 const o = g.outcome || {};
                 text = o.loser ? (o.tie ? `The totals are tied (${o.totals.attacker} each), and a wild Pok\u00e9mon always loses a tie: ${guidedSideLabel(o.loser)} faints. ` : `${guidedSideLabel(o.loser)} has the lower total (${o.totals.attacker} vs ${o.totals.defender}) and faints. `) : 'The totals are tied: nobody faints. ';
@@ -30951,6 +30987,8 @@
                 toggleBattleDieExcluded(battleDieResultBtn.dataset.battleSlot, parseInt(battleDieResultBtn.dataset.index, 10));
                 return;
             }
+            const battleKeepRollBtn = e.target.closest('.game-battle-keep-roll-btn');
+            if (battleKeepRollBtn) { guidedOp('keeproll', battleKeepRollBtn.dataset.battleSlot); return; }
             const battleRerollAttackBtn = e.target.closest('.game-battle-reroll-attack-btn');
             if (battleRerollAttackBtn) {
                 rerollBattleAttackDice(battleRerollAttackBtn.dataset.battleSlot);
