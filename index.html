@@ -17208,7 +17208,7 @@
                 needsBecome: guidedBecomeNeeded,
                 noteEffectsApplied: guidedNoteEffectsApplied,
                 effectsPhaseDone: guidedJealousyFinal,
-                cleanupStart: () => { const rec = getBattleRecordStore(); if (rec) battleStatusDelayedMoves(rec); }, // phase 5: Rest, Smelling Salts, Wake-Up Slap
+                cleanupStart: () => { try { battleFreezeCalcSnapshot(); } catch (err) { /* the boxes just stay live */ } const rec = getBattleRecordStore(); if (rec) battleStatusDelayedMoves(rec); }, // phase 5: Rest, Smelling Salts, Wake-Up Slap
                 revertLasting: guidedRevertLasting,
                 makePrompts: guidedMakePrompts,
                 noteRevived: guidedNoteRevived,
@@ -19820,7 +19820,28 @@
             return { amount: backfire.amount, status: status.name, reduced: backfire.reduced };
         }
 
+        // ---- From phase 5 on the Round's result is decided: the calculation boxes are frozen as they were at the end of phase 4, so nothing that happens afterwards (a Status, a delayed effect) changes the readout ----
+        let battleFrozenCalc = {};
+        function battleCalcFrozenPhase() { const g = guidedState(); return !!(g && (g.phase === 'cleanup' || g.phase === 'replace')); }
+        function battleFrozenCalcKey(slotName, moveName, baseMoveName, skipLead) {
+            const member = getBattleSlotMember(slotName);
+            return [statusAttnRoundKey(), slotName, member ? (member.uid || member.name) : '', moveName || '', baseMoveName || '', skipLead ? 1 : 0].join('|');
+        }
+        function battleFreezeCalcSnapshot() { // the end of phase 4: remember both calculations (with and without the Lead rules)
+            battleFrozenCalc = {};
+            ['attacker', 'defender'].forEach(slot => {
+                const mv = battleCalcMoveName[slot];
+                if (!mv || !getBattleSlotMember(slot)) return;
+                [false, true].forEach(skip => { battleFrozenCalc[battleFrozenCalcKey(slot, mv, battleCalcBaseMove[slot], skip)] = computeBattleMoveBreakdownLive(slot, mv, battleCalcBaseMove[slot], skip); });
+            });
+        }
         function computeBattleMoveBreakdown(slotName, moveName, baseMoveName, skipLead) {
+            if (!battleCalcFrozenPhase()) { if (Object.keys(battleFrozenCalc).length) battleFrozenCalc = {}; return computeBattleMoveBreakdownLive(slotName, moveName, baseMoveName, skipLead); }
+            const key = battleFrozenCalcKey(slotName, moveName, baseMoveName, skipLead);
+            if (!(key in battleFrozenCalc)) battleFrozenCalc[key] = computeBattleMoveBreakdownLive(slotName, moveName, baseMoveName, skipLead); // (a client that only just saw phase 5: first look)
+            return battleFrozenCalc[key];
+        }
+        function computeBattleMoveBreakdownLive(slotName, moveName, baseMoveName, skipLead) {
             const member = getBattleSlotMember(slotName);
             if (!member) return null;
             const attack = getBattleAdjustedAttackStrength(slotName, moveName, baseMoveName);
@@ -20125,7 +20146,7 @@
             else if (name === 'Transform') kept = rec && rec.transform && uid && rec.transform[uid]; // for the rest of the Battle
             if (battleBecomeValid(kept)) return kept;
             const curInst = battleCalcMoveInst[slotName];
-            if (battleCalcBaseMove[slotName] === name && battleBecomeValid(battleCalcMoveName[slotName]) && (idx === undefined || curInst === null || curInst === undefined || curInst === idx)) return battleCalcMoveName[slotName]; // this Round's pick (Metronome, Nature Power, Sleep Talk, and the first use of the others)
+            if (battleCalcBaseMove[slotName] === name && battleBecomeValid(battleCalcMoveName[slotName]) && !/^(Max |G-Max )/.test(battleCalcMoveName[slotName]) && (idx === undefined || curInst === null || curInst === undefined || curInst === idx)) return battleCalcMoveName[slotName]; // this Round's pick (Metronome, Nature Power, Sleep Talk, and the first use of the others)
             return null;
         }
         function battleNoteBecomes(record, slotName, member) { // the Attack Roll was made
@@ -20134,7 +20155,7 @@
             if (!record.lastUsed || typeof record.lastUsed !== 'object') record.lastUsed = {};
             const stabTypes = battleCopyStabTypes(slotName, moveName) || getBattleMemberTypes(member, { original: true });
             record.lastUsed[slotName] = { round: record.round, move: moveName, types: stabTypes.slice() }; // what Mimic copies next Round (and the Types its STAB comes from)
-            if (!uid || !base) return;
+            if (!uid || !base || (member && member.dynamaxed) || /^(Max |G-Max )/.test(moveName)) return; // a Dynamaxed Move's "base" is only the Move its Max Move came from: nothing was copied, so Sketch / Mimic / Transform must not remember a Max Move
             const key = { 'Mimic': 'mimic', 'Transform': 'transform', 'Sketch': 'sketch' }[base];
             if (!key) return;
             if (!record[key] || typeof record[key] !== 'object') record[key] = {};
@@ -20591,7 +20612,7 @@
             const buttons = (member && battleInProgress) ? getBattleMemberMoveButtons(member, slotName) : [];
             const shown = (member && battleInProgress) ? getBattleMemberMoveButtonsShown(member, slotName) : [];
             const selectedName = battleCalcMoveName[slotName];
-            if (selectedName && !buttons.some(b => b.name === selectedName && (b.base || null) === (battleCalcBaseMove[slotName] || null))) {
+            if (selectedName && !battleCalcFrozenPhase() && !buttons.some(b => b.name === selectedName && (b.base || null) === (battleCalcBaseMove[slotName] || null))) { // (not once the Round's result is decided: a Status that arrives then doesn't swap the Move)
                 resetBattleCalcResult(slotName);
                 const forcedStruggle = buttons.find(b => b.forcedBy && b.name === BATTLE_STRUGGLE_MOVE_NAME);
                 if (forcedStruggle && !battleStruggleSwitching[slotName] && (canIChooseBattleMoves(slotName) || lobbyState.role === 'host' || lobbyState.role === null)) {
