@@ -2112,6 +2112,12 @@
                     </div>
                 </div>
 
+                <div class="game-team-detail-section" id="game-team-detail-moves-section">
+                    <p class="game-team-detail-section-title">Moves</p>
+                    <div class="game-battle-moves game-team-detail-moves" id="game-team-detail-moves"></div>
+                    <div class="game-team-detail-move-info" id="game-team-detail-move-info"></div>
+                </div>
+
                 <div class="game-team-detail-section">
                     <p class="game-team-detail-section-title">Attach Card</p>
                     <div class="game-team-cards-detail" id="game-team-detail-attach-card-detail"></div>
@@ -8281,6 +8287,7 @@
                 clean = {
                     moveName: move.moveName.slice(0, 80),
                     baseMove: typeof move.baseMove === 'string' ? move.baseMove.slice(0, 80) : null,
+                    inst: (Number.isInteger(move.inst) && move.inst >= 0 && move.inst < 40) ? move.inst : null,
                     manual: (move.manual && typeof move.manual.moveName === 'string' && Number.isFinite(move.manual.value))
                         ? Object.assign({ moveName: move.manual.moveName.slice(0, 80), value: move.manual.value },
                             (typeof move.manual.type === 'string' && BATTLE_MOVE_TYPE_NAMES.includes(move.manual.type)) ? { type: move.manual.type } : {},
@@ -8548,6 +8555,8 @@
                 if (chosen) {
                     battleCalcMoveName[slot] = chosen.moveName;
                     battleCalcBaseMove[slot] = chosen.baseMove || null;
+                    battleCalcMoveInst[slot] = Number.isFinite(chosen.inst) ? chosen.inst : null;
+                    battleMoveInstPending[slot] = null;
                     battleCalcManualValue[slot] = chosen.manual || null;
                 } else {
                     resetBattleCalcResult(slot);
@@ -12161,6 +12170,7 @@
             const member = (data.team.members || [])[index];
             if (!member) return;
             teamDetailIndex = index;
+            teamDetailMoveOpen = null;
             teamDetailStatusPickerOpen = false;
             teamDetailEvolutionCategory = null;
             teamDetailEvolutionChoice = null;
@@ -12341,11 +12351,43 @@
         let teamDetailCardsAddingSlot = null;
         let teamDetailCardsExpandedDecks = new Set();
 
+        // ---- Details overlay: the Pok\u00e9mon's known Moves as buttons; tapping one opens its details below, tapping it again (or another) closes / swaps them ----
+        let teamDetailMoveOpen = null; // place of the open Move in the Pok\u00e9mon's Move list
+        function teamDetailMoveList(member) { // what each Move is now: a Sketch that has become another Move shows that Move
+            return getBattleMemberMoves(member).map((n, i) => {
+                const kept = n === 'Sketch' ? battleSketchKept(member, battleSketchOrdinal(member, i)) : null;
+                return { idx: i, name: kept || n, base: kept ? n : null };
+            });
+        }
+        function renderTeamDetailMoves() {
+            const box = document.getElementById('game-team-detail-moves'), info = document.getElementById('game-team-detail-move-info'), section = document.getElementById('game-team-detail-moves-section');
+            if (!box || !info || teamDetailIndex === null) return;
+            const member = (getActiveSaveData().team.members || [])[teamDetailIndex];
+            const list = member ? teamDetailMoveList(member) : [];
+            if (section) section.style.display = list.length ? '' : 'none';
+            if (!list.some(b => b.idx === teamDetailMoveOpen)) teamDetailMoveOpen = null;
+            box.innerHTML = list.map(b => {
+                const type = getBattleMoveType(b.name), on = b.idx === teamDetailMoveOpen;
+                return `<button type="button" class="filter-btn game-detail-move-btn${type ? ` game-battle-move-typed poke-type-${type}` : ''}${on ? ' game-detail-move-open' : ''}" data-move-idx="${b.idx}" aria-expanded="${on ? 'true' : 'false'}">${escapeHtml(b.name)}${b.base ? `<span class="game-battle-move-from">from ${escapeHtml(b.base)}</span>` : ''}</button>`;
+            }).join('');
+            const open = list.find(b => b.idx === teamDetailMoveOpen), entry = open ? getBattleMoveEntry(open.name) : null;
+            if (!open || !entry) { info.classList.remove('open'); info.innerHTML = ''; return; }
+            const parts = (EFFECTS_STATE === 'ok') ? buildMoveEffectBodyHtml(entry, { showTbd: false, foldKey: `detail|${open.name}` }) : null;
+            const body = parts ? ((parts.iconsHtml ? `<div class="pim-move-icons gbd-icons-row">${parts.iconsHtml}</div>` : '') + parts.uniqueHtml + parts.tableHtml) : '';
+            info.innerHTML = `<div class="pim-move-head"><span class="pim-move-name">${escapeHtml(open.name)}</span>${buildMoveTypeBadgeHtml(entry)}</div>${body}`;
+            info.classList.add('open');
+        }
+        document.addEventListener('click', e => { const btn = e.target.closest && e.target.closest('.game-detail-move-btn'); if (btn) toggleTeamDetailMove(Number(btn.dataset.moveIdx)); }); // (the Details overlay sits outside the game scroller)
+        function toggleTeamDetailMove(idx) {
+            teamDetailMoveOpen = (teamDetailMoveOpen === idx) ? null : idx;
+            renderTeamDetailMoves();
+        }
         function renderTeamDetailCardsSection() {
             if (teamDetailIndex === null) return;
             const data = getActiveSaveData();
             const member = (data.team.members || [])[teamDetailIndex];
             if (!member) return;
+            renderTeamDetailMoves();
 
             renderTeamCardSlotPanel('game-team-detail-attach-card-detail', 'attach', battleAttachIdOf(member), 'No Attach Card equipped.', teamDetailCardsAddingSlot, teamDetailCardsExpandedDecks, (battleAttachIdOf(member) === (member.attachCardId || null) && cardHasItemCounter(CARDS_BY_ID[member.attachCardId])) ? (member.attachCounter ?? 0) : null);
             addBorrowedAttachNote('game-team-detail-attach-card-detail', member);
@@ -15046,6 +15088,9 @@
         let battleCalcManualValue = { attacker: null, defender: null };
 
         let battleCalcBaseMove = { attacker: null, defender: null };
+        let battleCalcMoveInst = { attacker: null, defender: null }; // which button (its place in the Pok\u00e9mon's Move list) was clicked: two buttons can share a Move (Smeargle has Sketch twice)
+        let battleMoveInstPending = { attacker: null, defender: null }; // a click that has not finished choosing yet (Sketch asks which Move to become first)
+        function battleCurrentInst(slot) { return battleMoveInstPending[slot] !== null && battleMoveInstPending[slot] !== undefined ? battleMoveInstPending[slot] : battleCalcMoveInst[slot]; }
 
         function syncMyBattleSlot(slot) {
             if (lobbyState.role === null) return;
@@ -16763,7 +16808,7 @@
                     if (ctx.bothRolled()) { // a moment for reroll cards: a side with none to use is done at once; the result (and the faint) comes when both are
                         if (!g.rollsDone) g.rollsDone = { attacker: false, defender: false };
                         GUIDED_SLOTS.forEach(s => { if (!g.rollsDone[s] && !(ctx.rerollLeft && ctx.rerollLeft(s))) { g.rollsDone[s] = true; moved = true; } });
-                        if (g.rollsDone.attacker && g.rollsDone.defender) { g.outcome = ctx.computeOutcome(); g.phase = 'cleanup'; moved = true; }
+                        if (g.rollsDone.attacker && g.rollsDone.defender) { g.outcome = ctx.computeOutcome(); if (ctx.cleanupStart) ctx.cleanupStart(g); g.phase = 'cleanup'; moved = true; }
                     }
                 } else if (g.phase === 'cleanup') {
                     GUIDED_SLOTS.forEach(s => { if (!g.cleanDone[s] && ctx.isNpc(s)) { g.cleanDone[s] = true; moved = true; } });
@@ -17058,7 +17103,7 @@
             if (lobbyState.role === 'host') {
                 const st = hostBattleArenaState;
                 if (st.moves) st.moves[slot] = null;
-                battleCalcMoveName[slot] = null; battleCalcBaseMove[slot] = null; battleCalcManualValue[slot] = null; // the host's copy is up to date right away
+                battleCalcMoveName[slot] = null; battleCalcBaseMove[slot] = null; battleCalcManualValue[slot] = null; battleCalcMoveInst[slot] = null; battleMoveInstPending[slot] = null; // the host's copy is up to date right away
             } else resetBattleCalcResult(slot);
         }
         function guidedOnLock(slot) { // a Move was locked in (Phase 1): Block Item takes effect now (Disable will too, later)
@@ -17103,7 +17148,7 @@
                 st.moves[slot] = Object.assign({}, st.moves[slot] || {}, { moveName: BATTLE_STRUGGLE_MOVE_NAME, baseMove: null, manual: null });
                 if (!st.diceCounts) st.diceCounts = { attacker: makeDefaultBattleDiceCounts(), defender: makeDefaultBattleDiceCounts() };
                 st.diceCounts[slot] = retargetBattleDiceToMove(st.diceCounts[slot], BATTLE_STRUGGLE_MOVE_NAME);
-                battleCalcMoveName[slot] = BATTLE_STRUGGLE_MOVE_NAME; battleCalcBaseMove[slot] = null; battleCalcManualValue[slot] = null; // the host's copy is up to date right away
+                battleCalcMoveName[slot] = BATTLE_STRUGGLE_MOVE_NAME; battleCalcBaseMove[slot] = null; battleCalcManualValue[slot] = null; battleCalcMoveInst[slot] = null; battleMoveInstPending[slot] = null; // the host's copy is up to date right away
             } else {
                 guidedBypass = true;
                 try { selectBattleMove(slot, BATTLE_STRUGGLE_MOVE_NAME, null); } finally { guidedBypass = false; }
@@ -17163,6 +17208,7 @@
                 needsBecome: guidedBecomeNeeded,
                 noteEffectsApplied: guidedNoteEffectsApplied,
                 effectsPhaseDone: guidedJealousyFinal,
+                cleanupStart: () => { const rec = getBattleRecordStore(); if (rec) battleStatusDelayedMoves(rec); }, // phase 5: Rest, Smelling Salts, Wake-Up Slap
                 revertLasting: guidedRevertLasting,
                 makePrompts: guidedMakePrompts,
                 noteRevived: guidedNoteRevived,
@@ -17535,6 +17581,7 @@
             const g = guidedState();
             return !!(g && g.phase === 'moves' && getBattleSlotMember(slot) && guidedIControl(slot) && !(g.resume && g.locked[slot]));
         }
+        function guidedSideLockedIn(slot) { const g = guidedState(); return !!(g && g.locked && g.locked[slot]); } // Lock In or Random was used: both buttons go away until the Move is unlocked
         function guidedUpdateLockButtons() {
             const g = guidedState();
             GUIDED_SLOTS.forEach(slot => {
@@ -17547,6 +17594,7 @@
                 btn.disabled = !locked && !battleCalcMoveName[slot]; // a Move has to be chosen first
                 btn.classList.toggle('include', !locked);
                 const randomBtn = row.querySelector('.game-battle-random-btn');
+                if (randomBtn) randomBtn.hidden = !randomBtn.dataset.shown || locked;
                 row.hidden = !(show || (randomBtn && !randomBtn.hidden));
             });
         }
@@ -17575,16 +17623,19 @@
             if (typeof battleProcessStatusTasks === 'function') setTimeout(battleProcessStatusTasks, 0);
             return true;
         }
-        function battleStatusRoundEnd(record) { // "At the end of this Battle Round": Rest, Smelling Salts, Wake-Up Slap and Yawn (Yawn: at the start of the next Round, which is now)
+        function battleStatusDelayedMoves(record) { // the delayed Move effects: Aura Wheel, Rest, Smelling Salts, Wake-Up Slap. Guided Rounds: phase 5 (upkeep and delayed effects); otherwise the end of the Round
             ['attacker', 'defender'].forEach(slot => {
                 const mv = battleCalcMoveName[slot], member = getBattleSlotMember(slot), oppSlot = getBattleOpposingSlotName(slot), opp = getBattleSlotMember(oppSlot);
                 if (!mv || !member) return;
-                if (/^Aura Wheel/.test(mv) && !member.fainted && /^Morpeko/i.test(member.name || '')) battleAddStatusTask(record, { kind: 'form', uid: ensureMemberUid(member), why: 'Aura Wheel' }); // Struggle replaced the name if the Move couldn't be used
-                if (mv === 'Rest' && !member.fainted) battleAddStatusTask(record, { kind: 'set', uid: ensureMemberUid(member), status: 'sleep', counter: 2, replace: true, overlay: true, why: 'Rest' });
+                if (/^Aura Wheel/.test(mv) && !member.fainted && /^Morpeko/i.test(member.name || '')) battleAddStatusTask(record, { kind: 'form', uid: ensureMemberUid(member), why: 'Aura Wheel' }); // (Struggle replaced the name if the Move couldn't be used)
+                if (mv === 'Rest' && !member.fainted) battleAddStatusTask(record, { kind: 'set', uid: ensureMemberUid(member), status: 'sleep', counter: 2, replace: true, overlay: true, why: 'Rest', id: (record.round || 1) + '|rest|' + ensureMemberUid(member) });
                 if (!opp || opp.fainted || battleShieldAgainst(oppSlot) === 'prot') return; // Protection ignores them; Priority only delays them to here
                 if (mv === 'Smelling Salts' && opp.status) battleAddStatusTask(record, { kind: 'clear', uid: ensureMemberUid(opp), only: null, why: 'Smelling Salts' });
                 if (mv === 'Wake-Up Slap' && opp.status === 'sleep') battleAddStatusTask(record, { kind: 'clear', uid: ensureMemberUid(opp), only: 'sleep', why: 'Wake-Up Slap' });
             });
+        }
+        function battleStatusRoundEnd(record) { // "At the end of this Battle Round": Aura Wheel, Yawn (Yawn: at the start of the next Round, which is now), and the delayed Moves when there is no phase 5
+            if (!guidedState()) battleStatusDelayedMoves(record);
             if (record.yawn && typeof record.yawn === 'object') Object.keys(record.yawn).forEach(uid => {
                 if (record.yawn[uid] !== record.round) return;
                 delete record.yawn[uid];
@@ -17988,7 +18039,9 @@
             const selected = battleCalcMoveName[slotName];
             const selectedBase = battleCalcBaseMove[slotName] || null;
             container.querySelectorAll('.game-battle-move-btn').forEach(btn => {
-                const on = !!selected && btn.dataset.moveName === selected && (btn.dataset.baseMove || null) === selectedBase;
+                let on = !!selected && btn.dataset.moveName === selected && (btn.dataset.baseMove || null) === selectedBase;
+                const inst = battleCalcMoveInst[slotName];
+                if (on && Number.isFinite(inst) && btn.dataset.moveInst !== undefined) on = Number(btn.dataset.moveInst) === inst; // two buttons with the same Move: only the one that was clicked
                 btn.classList.toggle('game-battle-move-selected', on);
                 btn.setAttribute('aria-pressed', on ? 'true' : 'false');
             });
@@ -18850,6 +18903,10 @@
                 if (!record.attachSpent || typeof record.attachSpent !== 'object') record.attachSpent = {};
                 const spitUid = ensureMemberUid(member);
                 if (record.attachSpent[spitUid] === undefined) record.attachSpent[spitUid] = record.round;
+            }
+            if (member && (!only || only === 'self') && battleCalcMoveName[slotName] === 'Plasma Fists' && !record.plasma) { // Plasma Fists is in effect as soon as its effects apply: every Normal Type Move becomes Electric, so the Type badges redraw now
+                record.plasma = true;
+                setTimeout(() => { try { renderBattleCalcReadout('attacker'); } catch (err) { /* not on screen */ } }, 0);
             }
             if (member && (!only || only === 'self')) { // the user's own Type / Ghost effects
                 const mv = battleCalcMoveName[slotName], manual = battleCalcManualValue[slotName], selfUid = ensureMemberUid(member);
@@ -19736,7 +19793,22 @@
             };
         }
 
+        const battleBackfireMemo = { in: {}, out: {} }; // the odd-roll backfire a Confused Pok\u00e9mon dealt this Round: it stays on the calculation after that Pok\u00e9mon faints (its Status card is gone by then)
+        function battleBackfireSig(slotName) {
+            const rolls = battleDiceResults[slotName] && battleDiceResults[slotName].attack;
+            return (rolls && rolls.length) ? JSON.stringify(rolls.map(r => [r.value, !!r.excluded])) : '';
+        }
+        function battleBackfireMemoize(kind, slotName, sourceSlot, value) {
+            const src = getBattleSlotMember(sourceSlot), sig = battleBackfireSig(sourceSlot), uid = src ? (src.uid || src.name || '') : '', round = statusAttnRoundKey();
+            const memo = battleBackfireMemo[kind];
+            if (value) { memo[slotName] = { sig, uid, round, value }; return value; }
+            const m = memo[slotName];
+            return (m && sig && m.sig === sig && m.uid === uid && m.round === round) ? m.value : null;
+        }
         function getBattleBackfireBonusAgainst(slotName) {
+            return battleBackfireMemoize('in', slotName, getBattleOpposingSlotName(slotName), getBattleBackfireBonusAgainstRaw(slotName));
+        }
+        function getBattleBackfireBonusAgainstRaw(slotName) {
             const other = getBattleOpposingSlotName(slotName);
             const otherMove = battleCalcMoveName[other];
             if (!otherMove) return null;
@@ -19773,8 +19845,8 @@
             }
             const modifierTotal = modifiers.reduce((sum, m) => sum + m.bonus, 0);
             const confusion = getBattleOddRollBackfireStatus(member);
-            const backfireOut = (confusion && isBattleAttackRollOdd(slotName) && getBattleSlotMember(getBattleOpposingSlotName(slotName)))
-                ? (() => { const b = getBattleBackfireAmount(slotName, attack.total); return { amount: b.amount, status: confusion.name, reduced: b.reduced }; })() : null;
+            const backfireOut = battleBackfireMemoize('out', slotName, slotName, (confusion && isBattleAttackRollOdd(slotName) && getBattleSlotMember(getBattleOpposingSlotName(slotName)))
+                ? (() => { const b = getBattleBackfireAmount(slotName, attack.total); return { amount: b.amount, status: confusion.name, reduced: b.reduced }; })() : null);
             const backfireIn = getBattleBackfireBonusAgainst(slotName);
             let total = attack.total + level + (matchup ? matchup.bonus : 0) + modifierTotal + diceTotal + (backfireIn ? backfireIn.amount : 0);
             if (!skipLead && battleSlotHasLeadRules(slotName)) {
@@ -19811,6 +19883,7 @@
 
         function resetBattleCalcResult(slotName) {
             battleCalcMoveName[slotName] = null;
+            battleCalcMoveInst[slotName] = null; battleMoveInstPending[slotName] = null;
             battleCalcManualValue[slotName] = null;
             battleCalcBaseMove[slotName] = null;
             scheduleTeraWindowRefresh();
@@ -19956,6 +20029,7 @@
             requestBattleSetMove(slotName, {
                 moveName: battleCalcMoveName[slotName],
                 baseMove: battleCalcBaseMove[slotName] || null,
+                inst: Number.isFinite(battleCalcMoveInst[slotName]) ? battleCalcMoveInst[slotName] : null,
                 manual: battleCalcManualValue[slotName] || null,
                 rule: getLocalBattleTypeRuleToggles(),
             });
@@ -19975,9 +20049,10 @@
             return MAX_MOVE_BY_TYPE[type] || null;
         }
 
-        function getMaxMoveForKnownMove(moveName) {
+        function getMaxMoveForKnownMove(moveName, zeroStrength) {
             const entry = getBattleMoveEntry(moveName);
             if (!entry) return null;
+            if (zeroStrength) return getBattleMoveEntry(MAX_GUARD_MOVE_NAME) ? MAX_GUARD_MOVE_NAME : null; // Sketch / Mimic / Transform that haven't become anything yet have an Attack Strength of 0
             const strength = entry.attack_strength;
             if (strength && strength.mode === 'fixed' && typeof strength.value === 'number' && strength.value <= 0) {
                 return getBattleMoveEntry(MAX_GUARD_MOVE_NAME) ? MAX_GUARD_MOVE_NAME : null;
@@ -20004,22 +20079,53 @@
         }
 
         // ---- Moves that become another Move (Mimic, Sketch, Transform, Metronome, Nature Power, Sleep Talk): the button shows the new Move, in its Type colour, with "from <original>" underneath (like a Max Move) ----
+        function battleSketchOrdinal(member, idx) { // which Sketch on this Pok\u00e9mon (0 = the first one) the button at place idx is
+            if (!member || !Number.isFinite(idx)) return 0;
+            const list = getBattleMemberMoves(member);
+            let n = 0;
+            for (let i = 0; i < idx && i < list.length; i++) if (list[i] === 'Sketch') n++;
+            return n;
+        }
+        function battleSketchKey(uid, ord) { return ord ? uid + '#' + ord : uid; }
+        function battleSketchKept(member, ord) { // the Move that Sketch (number ord on this Pok\u00e9mon) has become for good, or null
+            if (!member) return null;
+            const rec = getBattleRecordStore(), e = Array.isArray(member.sketchMoves) ? member.sketchMoves[ord] : null;
+            let kept = e && e.move;
+            if (!battleBecomeValid(kept) && ord === 0 && !Array.isArray(member.sketchMoves)) kept = member.sketchMove; // saved by an older version
+            if (!battleBecomeValid(kept) && rec && rec.sketch && member.uid) kept = rec.sketch[battleSketchKey(member.uid, ord)];
+            return battleBecomeValid(kept) ? kept : null;
+        }
+        function battleSketchStab(member, ord, moveName) { // true / false when known, else null
+            const e = member && Array.isArray(member.sketchMoves) ? member.sketchMoves[ord] : null;
+            if (e && e.move === moveName && typeof e.stab === 'boolean') return e.stab;
+            if (ord === 0 && member && !Array.isArray(member.sketchMoves) && member.sketchMove === moveName) {
+                if (typeof member.sketchStab === 'boolean') return member.sketchStab;
+                if (Array.isArray(member.sketchTypes) && member.sketchTypes.length) return member.sketchTypes.includes(getBattleMoveType(moveName));
+            }
+            return null;
+        }
         const BATTLE_BECOME_MOVES = ['Mimic', 'Sketch', 'Transform', 'Metronome', 'Nature Power', 'Sleep Talk'];
         const BATTLE_BECOME_PICKS = ['Sketch', 'Transform', 'Nature Power']; // the player picks the new Move in a prompt
+        const BATTLE_ZERO_UNTIL_COPIED = ['Mimic', 'Sketch', 'Transform', 'Metronome', 'Nature Power', 'Sleep Talk']; // Attack Strength 0 as far as Dynamax is concerned (Sketch / Mimic / Transform: until they have become something, then that Move counts): a Dynamaxed user gets Max Guard from them
+        function battleDynamaxSource(member, move, idx) { // the Move a Sketch / Mimic / Transform has already become (Max Moves come from that), or null
+            if (!BATTLE_ZERO_UNTIL_COPIED.includes(move)) return null;
+            return battleReplacedMove(member, move, idx);
+        }
         function battleBecomeValid(name) { return typeof name === 'string' && !!name && !!getBattleMoveEntry(name); }
         function battleMimicCandidate(slotName) { // the Move the opponent used in the previous Battle Round
             const rec = getBattleRecordStore(), last = rec && rec.lastUsed && rec.lastUsed[getBattleOpposingSlotName(slotName)];
             return (last && last.round === rec.round - 1 && last.move !== BATTLE_STRUGGLE_MOVE_NAME && battleBecomeValid(last.move)) ? last.move : null;
         }
-        function battleBecomesMove(slotName, member, name) { // the Move this button has turned into, or null
+        function battleBecomesMove(slotName, member, name, idx) { // the Move this button (at place idx in the Move list) has turned into, or null
             if (!BATTLE_BECOME_MOVES.includes(name) || !member) return null;
             const rec = getBattleRecordStore(), uid = member.uid;
             let kept = null;
             if (name === 'Mimic') kept = (rec && rec.mimic && uid && rec.mimic[uid]) || (guidedState() ? null : battleMimicCandidate(slotName)); // for the rest of the Battle once used (Guided rounds: the first copy happens in Phase 3)
-            else if (name === 'Sketch') kept = (battleBecomeValid(member.sketchMove) && member.sketchMove) || (rec && rec.sketch && uid && rec.sketch[uid]); // saved on the Pok\u00e9mon: until the end of the game
+            else if (name === 'Sketch') kept = battleSketchKept(member, battleSketchOrdinal(member, idx)); // saved on the Pok\u00e9mon: until the end of the game
             else if (name === 'Transform') kept = rec && rec.transform && uid && rec.transform[uid]; // for the rest of the Battle
             if (battleBecomeValid(kept)) return kept;
-            if (battleCalcBaseMove[slotName] === name && battleBecomeValid(battleCalcMoveName[slotName])) return battleCalcMoveName[slotName]; // this Round's pick (Metronome, Nature Power, Sleep Talk, and the first use of the others)
+            const curInst = battleCalcMoveInst[slotName];
+            if (battleCalcBaseMove[slotName] === name && battleBecomeValid(battleCalcMoveName[slotName]) && (idx === undefined || curInst === null || curInst === undefined || curInst === idx)) return battleCalcMoveName[slotName]; // this Round's pick (Metronome, Nature Power, Sleep Talk, and the first use of the others)
             return null;
         }
         function battleNoteBecomes(record, slotName, member) { // the Attack Roll was made
@@ -20032,10 +20138,12 @@
             const key = { 'Mimic': 'mimic', 'Transform': 'transform', 'Sketch': 'sketch' }[base];
             if (!key) return;
             if (!record[key] || typeof record[key] !== 'object') record[key] = {};
-            if (record[key][uid] === undefined) record[key][uid] = moveName;
+            const sketchOrd = base === 'Sketch' ? battleSketchOrdinal(member, battleCurrentInst(slotName)) : 0, ukey = key === 'sketch' ? battleSketchKey(uid, sketchOrd) : uid;
+            if (record[key][ukey] === undefined) record[key][ukey] = moveName;
             if (!record.copyStab || typeof record.copyStab !== 'object') record.copyStab = {};
             const copiedType = getBattleMoveType(moveName);
-            if (record.copyStab[uid + '|' + base] === undefined && copiedType) record.copyStab[uid + '|' + base] = stabTypes.includes(copiedType); // STAB: yes / no, judged against the Pok\u00e9mon it was copied from
+            const stabKey = uid + '|' + base + (sketchOrd ? '#' + sketchOrd : '');
+            if (record.copyStab[stabKey] === undefined && copiedType) record.copyStab[stabKey] = stabTypes.includes(copiedType); // STAB: yes / no, judged against the Pok\u00e9mon it was copied from
         }
         const BATTLE_ROUND_LOCKED_BECOMES = ['Metronome', 'Nature Power', 'Sleep Talk']; // the draw / die / random pick is made once per Round per Pok\u00e9mon (clicking the Move again can't re-roll it)
         function battleNoteMetronomeDrawn(record, member, moveName, manual, base) {
@@ -20117,11 +20225,12 @@
             const member = getBattleSlotMember(slotName), opp = getBattleSlotMember(getBattleOpposingSlotName(slotName)), rec = getBattleRecordStore();
             if (!member) return null;
             const yesNo = v => (v ? [getBattleMoveType(moveName)] : []);
-            const locked = rec && rec.copyStab && member.uid && rec.copyStab[member.uid + '|' + base];
+            const sketchOrd = base === 'Sketch' ? battleSketchOrdinal(member, battleCurrentInst(slotName)) : 0;
+            const locked = rec && rec.copyStab && member.uid && rec.copyStab[member.uid + '|' + base + (sketchOrd ? '#' + sketchOrd : '')];
             if (typeof locked === 'boolean') return yesNo(locked);
-            if (base === 'Sketch' && member.sketchMove === moveName) {
-                if (typeof member.sketchStab === 'boolean') return yesNo(member.sketchStab);
-                if (Array.isArray(member.sketchTypes) && member.sketchTypes.length) return member.sketchTypes.slice(); // saved by an older version
+            if (base === 'Sketch') {
+                const savedStab = battleSketchStab(member, sketchOrd, moveName);
+                if (typeof savedStab === 'boolean') return yesNo(savedStab);
             }
             if (base === 'Mimic' || base === 'Metronome') {
                 const last = rec && rec.lastUsed && rec.lastUsed[getBattleOpposingSlotName(slotName)];
@@ -20164,11 +20273,11 @@
             if (why) showBattleArenaNotice(why);
             if (guidedBecomePending(slot)) guidedOp('becomedone', slot);
         }
-        function battleReplacedMove(member, n) { // the Move a Mimic / Sketch / Transform on this Pok\u00e9mon has already turned into, or null
+        function battleReplacedMove(member, n, idx) { // the Move a Mimic / Sketch / Transform on this Pok\u00e9mon has already turned into, or null
             const rec = getBattleRecordStore(), uid = member && member.uid;
             let kept = null;
             if (n === 'Mimic') kept = rec && rec.mimic && uid && rec.mimic[uid];
-            else if (n === 'Sketch') kept = (member && battleBecomeValid(member.sketchMove) && member.sketchMove) || (rec && rec.sketch && uid && rec.sketch[uid]);
+            else if (n === 'Sketch') kept = battleSketchKept(member, battleSketchOrdinal(member, idx));
             else if (n === 'Transform') kept = rec && rec.transform && uid && rec.transform[uid];
             return battleBecomeValid(kept) ? kept : null;
         }
@@ -20178,7 +20287,8 @@
             if (mem && !isActiveSaveReadOnly() && getBattleSlotMember(slot) === mem) {
                 const foe = getBattleSlotMember(getBattleOpposingSlotName(slot));
                 const ft = foe ? getBattleMemberTypes(foe, { original: true }) : [], mt = getBattleMoveType(choice);
-                mem.sketchMove = choice; mem.sketchStab = !!(mt && ft.includes(mt)); delete mem.sketchTypes; // STAB (yes / no) is judged against the Pok\u00e9mon it was sketched from
+                if (!Array.isArray(mem.sketchMoves)) { mem.sketchMoves = []; if (battleBecomeValid(mem.sketchMove)) mem.sketchMoves[0] = { move: mem.sketchMove, stab: (typeof mem.sketchStab === 'boolean') ? mem.sketchStab : !!(Array.isArray(mem.sketchTypes) && mem.sketchTypes.includes(getBattleMoveType(mem.sketchMove))) }; delete mem.sketchMove; delete mem.sketchStab; delete mem.sketchTypes; } // one entry per Sketch on the Pok\u00e9mon
+                mem.sketchMoves[battleSketchOrdinal(mem, battleCurrentInst(slot))] = { move: choice, stab: !!(mt && ft.includes(mt)) }; // STAB (yes / no) is judged against the Pok\u00e9mon it was sketched from
                 persistTeamSlotChange(idx);
             }
         }
@@ -20290,7 +20400,7 @@
                 const rec = getBattleRecordStore(), uid = member && member.uid;
                 let kept = null;
                 if (key === 'Mimic') kept = (rec && rec.mimic && uid && rec.mimic[uid]) || battleMimicCandidate(slotName); // what it copied, or what the opponent used last Round
-                else if (key === 'Sketch') kept = (member && battleBecomeValid(member.sketchMove) && member.sketchMove) || (rec && rec.sketch && uid && rec.sketch[uid]);
+                else if (key === 'Sketch') kept = battleSketchKept(member, 0);
                 else kept = rec && rec.transform && uid && rec.transform[uid];
                 if (battleBecomeValid(kept)) return kept === key ? true : battleMoveZeroStrength(slotName, member, kept, null);
                 if (key !== 'Transform') return true; // nothing to copy yet
@@ -20387,12 +20497,14 @@
             record.restrict = record.restrict.filter(r => !(r.src === srcUid && r.round === record.round && (!lockOnly || r.kind === 'disable' || r.kind === 'taunt')));
         }
         function battleAllMoveButtons(member, slotName, moves) { // every Move button before any restriction removes some
-            const list = moves || getBattleMemberMoves(member);
-            const become = n => { const to = (slotName && !member.dynamaxed) ? battleBecomesMove(slotName, member, n) : null; return to ? { name: to, base: n } : { name: n, base: null }; };
-            return !member.dynamaxed ? list.map(become) : list.map(move => {
+            const list = moves || getBattleMemberMoves(member), own = !moves;
+            const become = (n, i) => { const to = (slotName && !member.dynamaxed) ? battleBecomesMove(slotName, member, n, own ? i : undefined) : null; return Object.assign(to ? { name: to, base: n } : { name: n, base: null }, own ? { inst: i } : {}); };
+            return !member.dynamaxed ? list.map(become) : list.map((move, i) => {
                 const alreadyMax = /^(Max |G-Max )/.test(move);
-                const maxName = alreadyMax ? null : getMaxMoveForKnownMove(move);
-                return maxName ? { name: maxName, base: move } : { name: move, base: null };
+                const kept = own ? battleDynamaxSource(member, move, i) : null; // a Move that has become another (Sketch ...) gives the Max Move of what it became
+                const src = kept || move;
+                const maxName = alreadyMax ? null : getMaxMoveForKnownMove(src, !kept && BATTLE_ZERO_UNTIL_COPIED.includes(move));
+                return Object.assign(maxName ? { name: maxName, base: src } : { name: move, base: null }, own ? { inst: i } : {});
             });
         }
         function battleRestrictReason(member, slotName, b) { // which Move (or effect) keeps this button from being chosen
@@ -20412,7 +20524,7 @@
             const usable = getBattleMemberMoveButtons(member, slotName);
             if (getBattleStruggleStatus(member)) return usable;
             const rec = (battleInProgress && member && member.uid) ? getBattleRecordStore() : null;
-            const same = (x, y) => x.name === y.name && (x.base || null) === (y.base || null);
+            const same = (x, y) => x.name === y.name && (x.base || null) === (y.base || null) && (x.inst === undefined || y.inst === undefined || x.inst === y.inst);
             const full = battleAllMoveButtons(member, slotName);
             if (rec && battleMemberAttachBlocked(member) && !member.dynamaxed) { // Block Item / Spit Up: the card's Moves are hidden
                 const own = getBattleMemberMoves(member);
@@ -20431,13 +20543,13 @@
         function getBattleMemberMoveButtons(member, slotName) {
             const forcedBy = getBattleStruggleStatus(member);
             const moves = getBattleMemberMoves(member);
-            const become = n => { const to = (slotName && !member.dynamaxed) ? battleBecomesMove(slotName, member, n) : null; return to ? { name: to, base: n } : { name: n, base: null }; };
+            const become = (n, i) => { const to = (slotName && !member.dynamaxed) ? battleBecomesMove(slotName, member, n, i) : null; return Object.assign(to ? { name: to, base: n } : { name: n, base: null }, { inst: i }); };
             if (forcedBy) { // Sleep still allows Snore and Sleep Talk
                 const list = [{ name: BATTLE_STRUGGLE_MOVE_NAME, base: null, forcedBy: forcedBy.name }];
-                if (forcedBy.id === 'sleep') moves.filter(n => n === 'Snore' || n === 'Sleep Talk' || battleReplacedMove(member, n) === 'Sleep Talk').forEach(n => list.push(become(n)));
+                if (forcedBy.id === 'sleep') moves.forEach((n, i) => { if (n === 'Snore' || n === 'Sleep Talk' || battleReplacedMove(member, n, i) === 'Sleep Talk') list.push(become(n, i)); });
                 return list;
             }
-            const all = battleAllMoveButtons(member, slotName, moves);
+            const all = battleAllMoveButtons(member, slotName); // (its own list: the buttons know their place in it)
             const allowed = battleRestrictFilter(member, slotName, all);
             if (!allowed.length && all.length) return [{ name: BATTLE_STRUGGLE_MOVE_NAME, base: null, forcedBy: 'its Move restrictions' }]; // every Move is blocked: Struggle
             return allowed;
@@ -20499,15 +20611,15 @@
                 const blocked = !!b.blockedBy;
                 const spent = !blocked && isBattleMoveSpent(slotName, b.name);
                 const spentLabel = blocked ? `<span class="game-battle-move-from">Blocked by ${escapeHtml(b.blockedBy)}</span>` : (spent ? '<span class="game-battle-move-from">already used</span>' : ''); // Recharge
-                return `<button class="filter-btn game-battle-move-btn${typeClasses}${lockedClass}${spent ? ' game-battle-move-spent' : ''}${blocked ? ' game-battle-move-blocked' : ''}" data-battle-slot="${slotName}" data-move-name="${escapeHtml(b.name)}"${baseAttr}${(spent || blocked) ? ' disabled' : ''}>${escapeHtml(b.name)}${fromLabel}${spentLabel}</button>`;
+                return `<button class="filter-btn game-battle-move-btn${typeClasses}${lockedClass}${spent ? ' game-battle-move-spent' : ''}${blocked ? ' game-battle-move-blocked' : ''}" data-battle-slot="${slotName}" data-move-name="${escapeHtml(b.name)}"${baseAttr}${Number.isFinite(b.inst) ? ` data-move-inst="${b.inst}"` : ''}${(spent || blocked) ? ' disabled' : ''}>${escapeHtml(b.name)}${fromLabel}${spentLabel}</button>`;
             }).join('');
             syncBattleMoveSelection(slotName);
             const randomRow = document.getElementById(`game-battle-${slotName}-random-row`);
             if (randomRow) {
                 const randomShown = buttons.length > 1 && isBattleSlotOwnerless(slotName);
                 const randomBtn = randomRow.querySelector('.game-battle-random-btn');
-                if (randomBtn) { randomBtn.hidden = !randomShown; randomBtn.classList.toggle('game-battle-move-locked', !canIChooseBattleMoves(slotName)); }
-                randomRow.hidden = !(randomShown || guidedLockButtonVisible(slotName)); // Guided rounds: Lock In shares the row
+                if (randomBtn) { randomBtn.dataset.shown = randomShown ? '1' : ''; randomBtn.hidden = !randomShown || guidedSideLockedIn(slotName); randomBtn.classList.toggle('game-battle-move-locked', !canIChooseBattleMoves(slotName)); }
+                randomRow.hidden = !((randomShown && !guidedSideLockedIn(slotName)) || guidedLockButtonVisible(slotName)); // Guided rounds: Lock In shares the row
                 guidedUpdateLockButtons();
             }
         }
@@ -20522,7 +20634,8 @@
                 : battleDefenderMemberIndex === 'wild';
         }
 
-        function selectBattleMove(slot, moveName, baseMove) {
+        function selectBattleMove(slot, moveName, baseMove, inst) {
+            if (inst !== undefined) battleMoveInstPending[slot] = inst; // the button that was clicked (a chain that continues from it, like Sketch's pick, keeps it)
             if (!canIChooseBattleMoves(slot)) {
                 showBattleArenaNotice(getMyBattleMoveLockReason(slot));
                 return;
@@ -20558,6 +20671,7 @@
             }
             battleCalcMoveName[slot] = moveName;
             battleCalcBaseMove[slot] = baseMove;
+            if (battleMoveInstPending[slot] !== null && battleMoveInstPending[slot] !== undefined) battleCalcMoveInst[slot] = battleMoveInstPending[slot];
             if (lobbyState.role === null && !(battleDiceResults[slot] && battleDiceResults[slot].attack && battleDiceResults[slot].attack.length)) {
                 battleDiceCounts[slot] = retargetBattleDiceToMove(battleDiceCounts[slot], moveName); // the counter follows the Move's die (the host does this for everyone else)
                 if (typeof renderBattleDice === 'function') renderBattleDice(slot);
@@ -20587,11 +20701,11 @@
             const pick = usable[Math.floor(Math.random() * usable.length)];
             const guidedPick = guidedState();
             if (guidedPick && guidedPick.phase === 'moves' && !guidedPick.locked[slotName]) { // Guided rounds: the random Move is locked in straight away
-                if (battleCalcMoveName[slotName] !== pick.name) selectBattleMove(slotName, pick.name, pick.base || null); // (picking the Move that's already chosen must not un-choose it)
+                if (battleCalcMoveName[slotName] !== pick.name) selectBattleMove(slotName, pick.name, pick.base || null, pick.inst); // (picking the Move that's already chosen must not un-choose it)
                 guidedOp('lock', slotName);
                 return;
             }
-            selectBattleMove(slotName, pick.name, pick.base || null);
+            selectBattleMove(slotName, pick.name, pick.base || null, pick.inst);
         }
 
         function startClonedEvolutionBadgeCycle(slotName, clonedSlot) {
@@ -31149,7 +31263,7 @@
 
             const battleMoveBtn = e.target.closest('.game-battle-move-btn');
             if (battleMoveBtn) {
-                selectBattleMove(battleMoveBtn.dataset.battleSlot, battleMoveBtn.dataset.moveName, battleMoveBtn.dataset.baseMove || null);
+                selectBattleMove(battleMoveBtn.dataset.battleSlot, battleMoveBtn.dataset.moveName, battleMoveBtn.dataset.baseMove || null, battleMoveBtn.dataset.moveInst !== undefined ? Number(battleMoveBtn.dataset.moveInst) : undefined);
                 return;
             }
 
