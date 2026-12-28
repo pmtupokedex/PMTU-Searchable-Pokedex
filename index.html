@@ -12088,7 +12088,7 @@
             const member = getTeamSlotMember(index);
             if (!member || member.gymLeaderId) return; // gym leader cards never evolve
             let options = getTeamEvolutionOptions(member);
-            if (index === 'wild' || index === 'trainer') options = options.filter(o => o.category === 'mega' || o.category === 'gmax' || o.category === 'dynamax');
+            if (index === 'wild' || index === 'trainer') options = options.filter(o => o.category === 'mega' || o.category === 'gmax' || o.category === 'dynamax' || o.category === 'tera');
             if (onlyCategory) options = options.filter(o => o.category === onlyCategory);
             if (options.length === 0) return;
 
@@ -16938,7 +16938,12 @@
         function guidedNpcHasReplacement(slot) {
             const kind = guidedSlotKind(slot);
             if (kind === 'trainer') return guidedTrainerQueue().length > 0;
-            return kind === 'gym'; // Gym Leaders and Rivals bring their own line-up; the normal Next Round checks handle it
+            if (kind === 'gym') { // a Gym Leader / Rival card: another side or Pok\u00e9mon still waiting behind it
+                const m = getBattleSlotMember(slot);
+                if (m && m.gymLeaderQueue && m.gymLeaderQueue.length) return true;
+                return !!(m && m === battleTrainerPokemon && guidedTrainerQueue().length > 0);
+            }
+            return false;
         }
         function guidedCanSwitch(kind) { return kind === 'player' || kind === 'trainer'; } // wild and Gym Leader / Rival Pok\u00e9mon neither use nor suffer Switchout
         function guidedSwitchOppPlan(done) { // the Attacker's Switchout (Opponent) goes first
@@ -17480,6 +17485,7 @@
             renderGuidedBar();
         }
         function guidedOp(op, slot) { // a button press: applied here when solo, by the host otherwise
+            if (op === 'cancelswap') guidedExecKey = ''; // the next "Send a Different Pok\u00e9mon" opens the Team Tracker again
             if (lobbyState.role === null) {
                 const why = guidedApplyOp(battleRecord, op, slot, guidedCtx());
                 if (why) showBattleArenaNotice(why);
@@ -35227,7 +35233,7 @@
             const out = (Array.isArray(entry.effects) ? entry.effects : []).map(code => ({ code }));
             (codeAdds || []).forEach(add => {
                 const idx = out.findIndex(c => { const m = /^([a-z]+)([1-6])$/.exec(c.code); return !c.replaced && m && add.shifts.includes(m[1]); });
-                if (idx < 0) { if (!out.some(c => c.code === add.code)) out.push({ code: add.code }); return; } // nothing to shift: the card's own effect is added (once)
+                if (idx < 0) { if (!out.some(c => c.code === add.code)) out.push({ code: add.code, added: true }); return; } // nothing to shift: the card's own effect is added (once)
                 const m = /^([a-z]+)([1-6])$/.exec(out[idx].code);
                 const n = parseInt(m[2], 10);
                 if (n > 1) out.splice(idx, 1, { code: out[idx].code, replaced: true }, { code: m[1] + (n - 1) }); // one step easier; a threshold of 1 can't go lower
@@ -35276,13 +35282,14 @@
                     else items.push({ missing: `${code} (${ef ? 'no icon' : 'no effect "' + id + '"'})`, code });
                 });
             };
-            resolveMoveCodeList(entry, opts && opts.codeAdds).forEach(({ code, replaced }) => {
+            resolveMoveCodeList(entry, opts && opts.codeAdds).forEach(({ code, replaced, added }) => {
                 const first = items.length;
                 addCode(code);
                 const met = replaced ? null : effectDieThresholdMet(code, opts && opts.effectDieResult);
                 const codeDef = EFFECTS_DATA && EFFECTS_DATA.codes ? EFFECTS_DATA.codes[code] : null;
                 const ignoredHere = !!(!replaced && codeDef && ((opts && opts.ignoreOpponentEffects && codeDef.side === 'opponent') || (opts && opts.hazed && codeDef.side === 'self'))); // Protection / Priority on the other side; the opponent's Haze (this side's self effects) // Protection / Priority on the other side
                 for (let i = first; i < items.length; i++) {
+                    if (added) items[i].fromCard = true; // an item card gave the Move this code
                     if (replaced) items[i].replaced = true; // shown darkened: the card changed it
                     else if (met === true) items[i].thresholdMet = true; // the Effect Die reached it: ringed in white
                     if (ignoredHere) items[i].ignored = true; // shown darkened: it can't reach the opponent
@@ -35362,7 +35369,8 @@
             const showTbd = !opts || opts.showTbd !== false;
             const dataAttr = it => it.code ? ` data-pim-code="${escapeHtml(it.code)}"`
                 : it.effectId ? ` data-pim-effect="${escapeHtml(it.effectId)}"` : '';
-            const iconsHtml = getMoveIconItems(entry, opts).map(it => {
+            const iconItems = getMoveIconItems(entry, opts);
+            const iconBtn = it => {
                 const attr = dataAttr(it);
                 const btnClass = 'pim-icon-btn' + ((it.replaced || it.ignored) ? ' pim-icon-replaced' : '') + (it.thresholdMet ? ' pim-icon-met' : '');
                 if (it.missing) {
@@ -35371,7 +35379,9 @@
                 }
                 return `<button type="button" class="${btnClass}"${attr} aria-label="${escapeHtml(it.title)}">`
                      + `<img src="${escapeHtml(it.src)}" alt="${escapeHtml(it.title)}" title="${escapeHtml(it.title)}" loading="lazy" decoding="async"></button>`;
-            }).join('');
+            };
+            const iconsHtml = iconItems.map(iconBtn).join('');
+            const baseIconsHtml = iconItems.filter(it => !it.fromCard).map(iconBtn).join(''), cardIconsHtml = iconItems.filter(it => it.fromCard).map(iconBtn).join('');
             const unique = typeof entry.uniqueEffect === 'string' ? entry.uniqueEffect.trim() : '';
             let uniqueHtml = '';
             if (unique === 'TBD') uniqueHtml = showTbd ? '<div class="pim-move-unique pim-tbd">uniqueEffect: TBD</div>' : '';
@@ -35389,7 +35399,7 @@
                     + `</div>`).join('')}</div>${isTypeTable ? '</details>' : ''}`
                 : '';
             return {
-                iconsHtml, uniqueHtml, tableHtml, isTypeTable, isTable: table.length > 0,
+                iconsHtml, baseIconsHtml, cardIconsHtml, uniqueHtml, tableHtml, isTypeTable, isTable: table.length > 0,
                 bodyHtml: (iconsHtml ? `<div class="pim-move-icons">${iconsHtml}</div>` : '') + uniqueHtml + tableHtml,
                 hasContent: !!(iconsHtml || uniqueHtml || tableHtml),
             };
@@ -35452,13 +35462,13 @@
             });
             return out;
         }
-        function buildGrantedMoveEffectsHtml(ids, withPlus) {
-            if (!ids.length || EFFECTS_STATE !== 'ok' || !EFFECTS_DATA) return '';
+        function buildGrantedMoveEffectsHtml(ids, withPlus, cardIcons) {
+            if ((!ids.length && !cardIcons) || EFFECTS_STATE !== 'ok' || !EFFECTS_DATA) return '';
             const items = ids.map(id => {
                 const ef = EFFECTS_DATA.effects[id];
                 if (!ef || !ef.icon) return `<button type="button" class="pim-icon-btn" data-pim-effect="${escapeHtml(id)}"><span class="pim-chip-missing">${escapeHtml((ef && ef.name) || id)}</span></button>`;
                 return `<button type="button" class="pim-icon-btn" data-pim-effect="${escapeHtml(id)}" aria-label="${escapeHtml(ef.name || id)}"><img src="${escapeHtml(ef.icon)}" alt="${escapeHtml(ef.name || id)}" title="${escapeHtml(ef.name || id)}" loading="lazy" decoding="async"></button>`;
-            }).join('');
+            }).join('') + (cardIcons || '');
             return `<span class="gbd-extra-group${withPlus ? ' gbd-extra-sep' : ''}" title="Added by an item card">${items}</span>`; // sits at the end of the move's own icon row (wraps to a new line only if it doesn't fit)
         }
         function battleSlotUpgradesMoveDie(slotName) { // how many stages the move's Attack Die goes up: Dire Hit, and Razor Claw once the Effect Die meets its threshold
@@ -35551,9 +35561,9 @@
                 let body = detail;
                 if (entry && EFFECTS_STATE === 'ok') {
                     const parts = buildMoveEffectBodyHtml(entry, { foldKey: `${slotName}|${moveName}|${(getBattleRecordStore() || {}).round || 1}`, showTbd: false, upgradeDie, forceD4, hazed, codeAdds, effectDieResult, ignoreOpponentEffects });
-                    const extra = buildGrantedMoveEffectsHtml(grantedIds, !!parts.iconsHtml);
+                    const extra = buildGrantedMoveEffectsHtml(grantedIds, !!parts.baseIconsHtml, parts.cardIconsHtml);
                     // the granted effects join the move's own icon row (right-aligned); the row wraps if they don't fit
-                    body = ((parts.iconsHtml || extra) ? `<div class="pim-move-icons gbd-icons-row gbd-split"><span class="gbd-base-icons">${parts.iconsHtml}</span>${extra}</div>` : '') + parts.uniqueHtml + parts.tableHtml;
+                    body = ((parts.iconsHtml || extra) ? `<div class="pim-move-icons gbd-icons-row gbd-split"><span class="gbd-base-icons">${parts.baseIconsHtml}</span>${extra}</div>` : '') + parts.uniqueHtml + parts.tableHtml;
                 } else if (grantedIds.length) {
                     body += `<div class="pim-move-icons gbd-icons-row">${buildGrantedMoveEffectsHtml(grantedIds, false)}</div>`;
                 }
