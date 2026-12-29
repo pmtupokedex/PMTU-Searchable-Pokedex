@@ -17516,73 +17516,111 @@
             const attackerIn = !!getBattleSlotMember('attacker'), defenderIn = !!getBattleSlotMember('defender');
             const spectating = isArenaSpectatorOfPlayerBattle();
             const npcSide = arenaNpcSide(), npcOptions = !!npcSide && canUseArenaNpcOptions(npcSide);
-            let buttons = guidedBarBattleButton('begin', npcOptions ? 'Battle This Pok\u00e9mon' : 'Begin Battle', 'include', npcOptions ? spectating : (!(attackerIn && defenderIn) || spectating));
+            let buttons = (npcOptions || (attackerIn && defenderIn)) ? guidedBarBattleButton('begin', npcOptions ? 'Battle This Pok\u00e9mon' : 'Begin Battle', 'include', spectating) : '';
             if (guidedSlotKind('defender') === 'wild' && canCatchWildDefender() && guidedCatchAllowed()) buttons += guidedBarBattleButton('catch', 'Catch This Pok\u00e9mon', '', false);
             if (npcOptions) buttons += guidedBarBattleButton('runaway', 'Run Away', 'exclude', spectating || !canIEndArenaBattle());
-            const text = (attackerIn && defenderIn) || npcOptions ? 'Ready when you are: each Round will run in six phases.' : 'Choose a Pok\u00e9mon for each side of the Arena, then begin the Battle.';
+            const text = (attackerIn && defenderIn) || npcOptions ? 'All combatants are ready. Begin the Battle when you are.' : 'Choose a Pok\u00e9mon for each side of the Arena, then begin the Battle.';
             return `<div class="game-guided-title">Before the Battle</div><div class="game-guided-text">${escapeHtml(text)}</div><div class="game-guided-actions">${buttons}</div>`;
         }
+        function guidedNpcName(slot) { // "the Trainer" or the Gym Leader / Rival's own name
+            const m = getBattleSlotMember(slot);
+            if (m && m.gymLeaderId) { const t = GYM_LEADERS_BY_ID[m.gymLeaderId]; return (t && t.name) || 'the Gym Leader'; }
+            return 'the Trainer';
+        }
+        function guidedMonName(slot) { const m = getBattleSlotMember(slot); return m ? (getBattleMemberDisplay(m).name || 'Pok\u00e9mon') : 'Pok\u00e9mon'; }
+        function guidedWho(slot) { return guidedIControl(slot) && guidedSlotKind(slot) === 'player' ? 'Your' : `The ${slot === 'attacker' ? 'Attacker' : 'Defender'}\u2019s`; }
         function buildGuidedBarHtml(g) {
-            const info = GUIDED_PHASE_INFO[g.phase] || [0, ''];
             const mine = GUIDED_SLOTS.filter(guidedIControl);
-            let text = '', buttons = '';
-            const status = fn => GUIDED_SLOTS.map(s => `${guidedSideLabel(s)}: ${fn(s)}`).join(' \u00b7 ');
+            const both = mine.filter(sl => guidedSlotKind(sl) === 'player').length > 1; // only when one device runs both sides do the buttons need to say which side
+            const sideTag = s => both ? ` (${s === 'attacker' ? 'Attacker' : 'Defender'})` : '';
+            let title = '', text = '', buttons = '';
             if (g.phase === 'moves') {
-                text = (g.resume ? 'The Pok\u00e9mon that was switched in chooses a Move of its own. ' : 'Choose a Move, then press Lock In beside the Move list. ') + status(s => g.locked[s] ? 'locked in' : (battleCalcMoveName[s] ? 'chosen' : 'choosing'));
+                title = 'Select Move';
+                text = g.resume ? 'The Pok\u00e9mon that was switched in selects a Move of its own.' : 'Starting with the Attacker, each side selects and locks in a Move.';
             } else if (g.phase === 'cards') {
-                text = 'Play a Battle Card face-down, or skip. Cards are revealed together once both sides have decided. ' + status(s => (g.skipped[s] ? 'skipped' : (battleZones[s] && battleZones[s].battleCard ? 'card played' : 'deciding')));
-                mine.forEach(s => { if (!g.skipped[s] && !(battleZones[s] && battleZones[s].battleCard)) buttons += guidedBtn('playcard', s, `Play a Battle Card (${s === 'attacker' ? 'Attacker' : 'Defender'})`) + guidedBtn('skip', s, `Skip (${s === 'attacker' ? 'Attacker' : 'Defender'})`); });
+                title = 'Play Battle Cards';
+                text = 'You may play a Battle Card face-down, or skip. Played cards are revealed once both sides have decided.';
+                mine.forEach(s => { if (!g.skipped[s] && !(battleZones[s] && battleZones[s].battleCard)) buttons += guidedBtn('playcard', s, `Play a Battle Card${sideTag(s)}`) + guidedBtn('skip', s, `Skip${sideTag(s)}`); });
             } else if (g.phase === 'switch') {
+                title = 'Switchout';
                 const p = g.pending;
                 text = p ? `${guidedSideLabel(p.slot)} is being switched out. Its Battle Card is burned, and the Pok\u00e9mon that comes in chooses its own Move.` : 'Checking for Switchouts\u2026';
                 if (p && !p.failed && guidedIControl(p.slot) && guidedSlotKind(p.slot) === 'player') buttons += guidedBtn('pickswap', p.slot, 'Choose Replacement');
             } else if (g.phase === 'effects') {
+                title = 'Move Effects';
                 const p = g.pending;
                 if (p) {
                     text = `${guidedSideLabel(p.slot)} used Switchout: choose the Pok\u00e9mon to send in. It uses the same Move (the original\u2019s STAB still applies).`;
                     if (!p.failed && guidedIControl(p.slot) && guidedSlotKind(p.slot) === 'player') buttons += guidedBtn('pickswap', p.slot, 'Choose Replacement');
                 } else {
-                    const reasonText = s => { const r = guidedEffectsManualReason(s); return r === 'roll' ? 'roll the Effect Die' : r === 'reroll' ? 'roll the Effect Die again' : r === 'oppRoll' ? 'wait for the opponent\u2019s Effect Die roll (its Move Effects depend on it)' : r === 'become' ? 'turn its Move into the other Move' : r === 'prompt' ? 'make a choice (Revival / Status Heal / Field Move)' : (r === 'status' ? 'apply Status Conditions, then press done' : 'nothing to apply'); };
-                    text = 'Move Effects apply Attacker first, then Defender; a side with nothing to apply by hand continues by itself. ' + status(s => g.fxDone[s] ? 'done' : (s === 'defender' && !g.fxDone.attacker ? 'waiting' : reasonText(s)));
-                    GUIDED_SLOTS.forEach(s => { const sum = battleExtraRollSummary(s) || battleEffectDieMoveSummary(s); if (sum) text += ' ' + guidedSideLabel(s) + ' \u2014 ' + sum; });
-                    GUIDED_SLOTS.forEach(s => { const was = g.struggled && g.struggled[s]; if (was) text += ` ${guidedSideLabel(s)} can\u2019t use ${was === true ? 'its Move' : was} and uses Struggle instead.`; });
-                    mine.forEach(s => { if (!g.fxDone[s] && guidedBecomePending(s)) buttons += guidedBtn('pickbecome', s, (BATTLE_LATE_TYPE_MOVES.includes(battleCalcMoveName[s]) && !BATTLE_LATE_FOE_MOVES.includes(battleCalcMoveName[s])) ? `${s === 'attacker' ? 'Attacker' : 'Defender'}: choose ${battleCalcMoveName[s]}\u2019s Type` : `${s === 'attacker' ? 'Attacker' : 'Defender'}: use ${battleCalcMoveName[s] || 'the Move'}`); });
-                    mine.forEach(s => { if (!g.fxDone[s] && guidedPromptPending(s)) { const pr = g.prompts[s]; buttons += guidedBtn('pickprompt', s, `${s === 'attacker' ? 'Attacker' : 'Defender'}: ${pr.revival === 'pending' ? 'choose Pok\u00e9mon for Revival' : pr.heal === 'pending' ? 'choose Pok\u00e9mon for Status Heal' : 'place the Field Move card'}`); } });
-                    mine.forEach(s => { if (!g.fxDone[s] && guidedEffectsManualReason(s) === 'status') buttons += guidedBtn('fxdone', s, `${s === 'attacker' ? 'Attacker' : 'Defender'}\u2019s effects are done`, s === 'defender' && !g.fxDone.attacker); });
+                    text = 'The Attacker\u2019s Move Effects apply first, followed by the Defender\u2019s Move Effects. Many Move Effects are applied automatically, while others require you to roll the Effect Die or provide your input.';
+                    GUIDED_SLOTS.forEach(sl => { const sum = battleExtraRollSummary(sl) || battleEffectDieMoveSummary(sl); if (sum) text += ' ' + guidedSideLabel(sl) + ' \u2014 ' + sum; });
+                    GUIDED_SLOTS.forEach(sl => { const was = g.struggled && g.struggled[sl]; if (was) text += ` ${guidedSideLabel(sl)} can\u2019t use ${was === true ? 'its Move' : was} and uses Struggle instead.`; });
+                    mine.forEach(sl => { if (!g.fxDone[sl] && guidedBecomePending(sl)) buttons += guidedBtn('pickbecome', sl, (BATTLE_LATE_TYPE_MOVES.includes(battleCalcMoveName[sl]) && !BATTLE_LATE_FOE_MOVES.includes(battleCalcMoveName[sl])) ? `${sl === 'attacker' ? 'Attacker' : 'Defender'}: choose ${battleCalcMoveName[sl]}\u2019s Type` : `${sl === 'attacker' ? 'Attacker' : 'Defender'}: use ${battleCalcMoveName[sl] || 'the Move'}`); });
+                    mine.forEach(sl => { if (!g.fxDone[sl] && guidedPromptPending(sl)) { const pr = g.prompts[sl]; buttons += guidedBtn('pickprompt', sl, `${sl === 'attacker' ? 'Attacker' : 'Defender'}: ${pr.revival === 'pending' ? 'choose Pok\u00e9mon for Revival' : pr.heal === 'pending' ? 'choose Pok\u00e9mon for Status Heal' : 'place the Field Move card'}`); } });
+                    mine.forEach(sl => { if (!g.fxDone[sl] && guidedEffectsManualReason(sl) === 'status') buttons += guidedBtn('fxdone', sl, `${sl === 'attacker' ? 'Attacker' : 'Defender'}\u2019s effects are done`, sl === 'defender' && !g.fxDone.attacker); });
                 }
             } else if (g.phase === 'rolls') {
-                if (statusAttnBothRolled()) text = 'Both sides have rolled. A side with a reroll card can reroll now, or keep its roll. Once both are settled, the totals decide the round and the loser faints. ' + status(s => (g.rollsDone && g.rollsDone[s]) ? 'settled' : 'deciding about a reroll');
-                else text = 'Roll your Attack Dice. When both sides have rolled, the totals decide the round. ' + status(s => (battleDiceResults[s] && battleDiceResults[s].attack && battleDiceResults[s].attack.length) ? 'rolled' : 'not rolled');
+                title = 'Make Attack Rolls';
+                if (statusAttnBothRolled()) text = 'Both sides have rolled. A side with a reroll card can reroll now, or keep its roll. Once both are settled, the totals decide the winner of the Battle Round.';
+                else text = 'Roll your Attack Dice. When both sides have rolled, the totals decide the winner of the Battle Round.';
             } else if (g.phase === 'cleanup') {
+                title = 'Delayed Effects, Statuses, and Leveling';
                 const o = g.outcome || {};
-                text = o.loser ? (o.tie ? `The totals are tied (${o.totals.attacker} each), and a wild Pok\u00e9mon always loses a tie: ${guidedSideLabel(o.loser)} faints. ` : (o.saved ? `${guidedSideLabel(o.loser)} has the lower total (${o.totals.attacker} vs ${o.totals.defender}), but its attached card saved it: it stays in the battle and nobody faints. ` : `${guidedSideLabel(o.loser)} has the lower total (${o.totals.attacker} vs ${o.totals.defender}) and faints. `)) : 'The totals are tied: nobody faints. ';
-                text += 'Do your upkeep (pulsing badges: Poison, Burn, Curse, K.O.), then continue. ' + status(s => g.cleanDone[s] ? 'ready' : 'cleaning up');
+                const lose = o.loser ? `${o.loser === 'attacker' ? 'Attacker' : 'Defender'}\u2019s ${guidedMonName(o.loser)}` : '';
+                const lowFirst = o.totals && o.loser ? (o.loser === 'attacker' ? `${o.totals.attacker} vs ${o.totals.defender}` : `${o.totals.defender} vs ${o.totals.attacker}`) : '';
+                let lead;
+                if (!o.loser) lead = 'The Attack Totals are tied: nobody Faints.';
+                else if (o.tie) lead = `The Attack Totals are tied (${o.totals.attacker} each), and a wild Pok\u00e9mon always loses a tie: the ${lose} Faints.`;
+                else if (o.saved) lead = `The ${lose} has the lower Attack Total (${lowFirst}), but its attached card saved it: it stays in the Battle and nobody Faints.`;
+                else lead = `The ${lose} has the lower Attack Total (${lowFirst}) and Faints.`;
+                text = lead + ' Delayed Move Effects, Status Conditions that update at the end of the Battle Round, and gaining Levels for winning all happen now. Continue when ready.';
                 if (o.loser && !o.saved && guidedIControl(o.loser)) { const lm = getBattleSlotMember(o.loser); if (lm && !lm.fainted) buttons += guidedBtn('faint', o.loser, `Mark ${(getBattleMemberDisplay(lm).name || 'Pok\u00e9mon')} Fainted`); }
-                mine.forEach(s => { if (!g.cleanDone[s]) buttons += guidedBtn('cleandone', s, `${s === 'attacker' ? 'Attacker' : 'Defender'}: continue`); });
+                const pend = mine.filter(sl => !g.cleanDone[sl]);
+                if (pend.length) buttons += guidedBtn(pend.length > 1 ? 'cleandoneall' : 'cleandone', pend[0], 'Continue');
             } else if (g.phase === 'replace') {
                 const r = g.rep || { step: 'next' };
+                let showEnd = false, endMode = 'end'; // 'end' = End Battle / Run Away, shown only when the Battle is over or the player has to decide whether to go on
+                const loserWild = r.loser && guidedSlotKind(r.loser) === 'wild', winnerWild = r.winner && guidedSlotKind(r.winner) === 'wild';
+                const wildSide = guidedSlotKind('defender') === 'wild' ? 'defender' : null;
                 if (r.step === 'loser') {
-                    text = r.saved ? `${guidedSideLabel(r.loser)} lost the round, but its attached card saved it. Forfeit the battle, or keep battling?` : `${guidedSideLabel(r.loser)} lost the round. Forfeit the battle, or keep battling?`;
-                    if (guidedIControl(r.loser)) buttons += guidedBtn('continue', r.loser, 'Keep Battling') + `<button type="button" class="filter-btn exclude game-guided-btn" data-op="forfeit" data-slot="${r.loser}">Forfeit</button>`;
+                    title = 'Will you Continue?';
+                    const away = winnerWild ? 'run away' : 'forfeit';
+                    text = `${guidedWho(r.loser)} ${guidedMonName(r.loser)} lost the round${r.saved ? ', but its attached card saved it' : ' and Fainted'}. Will you keep battling, or will you ${away}?`;
+                    if (guidedIControl(r.loser)) buttons += guidedBtn('continue', r.loser, 'Keep Battling') + (winnerWild
+                        ? `<button type="button" class="filter-btn exclude game-guided-btn" data-op="runaway" data-slot="${r.loser}">Run Away</button>`
+                        : `<button type="button" class="filter-btn exclude game-guided-btn" data-op="forfeitask" data-slot="${r.loser}">Forfeit</button>`);
                 } else if (r.step === 'winner') {
-                    text = `${guidedSideLabel(r.winner)} won the round. Keep this Pok\u00e9mon in, or send a different one?`;
+                    const npcLoser = r.loser && guidedSlotKind(r.loser) !== 'player' && guidedSlotKind(r.loser) !== 'wild';
+                    title = npcLoser ? `${guidedNpcName(r.loser).replace(/^the /, 'The ')} is about to send in another Pok\u00e9mon` : 'Keep or Switch?';
+                    text = `The ${r.winner === 'attacker' ? 'Attacker' : 'Defender'}\u2019s ${guidedMonName(r.winner)} won the Battle Round. Do you want to keep this Pok\u00e9mon in the fight, or send in a different Pok\u00e9mon?`;
                     if (guidedIControl(r.winner) && guidedSlotKind(r.winner) === 'player') { const wm = getBattleSlotMember(r.winner), wrec = getBattleRecordStore(), stuck = !!(wm && battleMemberEscapeLocked(wrec, wm)); buttons += guidedBtn('keep', r.winner, 'Keep Pok\u00e9mon In') + guidedBtn('swap', r.winner, 'Send a Different Pok\u00e9mon', stuck, stuck ? 'Switchout blocked by ' + battleEscapeLockName(wrec, wm) : ''); }
                 } else if (r.step === 'send') {
+                    title = 'Send In a Pok\u00e9mon';
                     const lm = getBattleSlotMember(r.loser);
                     text = `${guidedSideLabel(r.loser)} needs a new Pok\u00e9mon.`;
                     if (guidedIControl(r.loser) && guidedSlotKind(r.loser) === 'player') {
                         if (lm && !lm.fainted) buttons += guidedBtn('faint', r.loser, `Mark ${(getBattleMemberDisplay(lm).name || 'Pok\u00e9mon')} Fainted`);
                         else buttons += guidedBtn('pickswap', r.loser, 'Send In a Pok\u00e9mon');
                     }
-                } else if (r.step === 'over') { text = 'The opponent has no Pok\u00e9mon left. The battle is won: end it when you are ready.'; }
-                else { text = isBattleNextRoundBlocked() ? 'The next round is waiting: a fainted Pok\u00e9mon still needs a replacement.' : 'Starting the next round\u2026'; }
+                } else if (r.step === 'over') {
+                    showEnd = true;
+                    if (loserWild) {
+                        title = `The wild ${guidedMonName(r.loser)} Fainted!`;
+                        text = (guidedCatchAllowed() && canCatchWildDefender()) ? `You can attempt to Catch the wild ${guidedMonName(r.loser)} or you can leave it be.` : `You defeated the wild ${guidedMonName(r.loser)}. End the Battle when you are ready.`;
+                    } else {
+                        title = `You defeated ${guidedNpcName(r.loser)}!`;
+                        text = 'Your opponent is out of usable Pok\u00e9mon. You won the Battle!';
+                    }
+                } else { title = 'Next Round'; text = isBattleNextRoundBlocked() ? 'The next round is waiting: a fainted Pok\u00e9mon still needs a replacement.' : 'Starting the next round\u2026'; }
+                if (r.step !== 'over' && r.step !== 'loser' && isBattleNextRoundBlocked()) showEnd = true; // nobody left to send in: ending the Battle is the way out
+                if (guidedCatchAllowed() && guidedSlotKind('defender') === 'wild' && canCatchWildDefender() && r.step === 'over') buttons += guidedBarBattleButton('catch', 'Catch This Pok\u00e9mon', '', false);
+                if (showEnd) {
+                    const spectating = isArenaSpectatorOfPlayerBattle();
+                    buttons += guidedBarBattleButton('endbattle', guidedEndButtonIsRunAway() ? 'Run Away' : 'End Battle', 'exclude battle-next-round-hint', spectating || !canIEndArenaBattle());
+                }
             }
-            if (g.phase === 'replace') { // the Battle can be ended from here: Catch (wild Pok\u00e9mon fainted), End Battle / Run Away
-                if (guidedCatchAllowed() && guidedSlotKind('defender') === 'wild' && canCatchWildDefender()) buttons += guidedBarBattleButton('catch', 'Catch This Pok\u00e9mon', '', false);
-                const spectating = isArenaSpectatorOfPlayerBattle(), over = g.rep && g.rep.step === 'over';
-                buttons += guidedBarBattleButton('endbattle', guidedEndButtonIsRunAway() ? 'Run Away' : 'End Battle', 'exclude' + ((isBattleNextRoundBlocked() || over) ? ' battle-next-round-hint' : ''), spectating || !canIEndArenaBattle());
-            }
-            return `<div class="game-guided-title">Phase ${info[0]} of 6 \u00b7 ${escapeHtml(info[1])}</div><div class="game-guided-text">${escapeHtml(text)}</div><div class="game-guided-actions">${buttons}</div>`;
+            return `<div class="game-guided-title">${escapeHtml(title)}</div><div class="game-guided-text">${escapeHtml(text)}</div><div class="game-guided-actions">${buttons}</div>`;
         }
         function renderGuidedBar() {
             const toggle = document.getElementById('game-battle-guided-toggle');
@@ -17633,6 +17671,11 @@
                 `<button class="filter-btn exclude game-runaway-btn" type="button" data-act="run">Run Away</button>`
                 + `<button class="filter-btn include game-runaway-btn" type="button" data-act="stay">Stay</button>`);
         }
+        function confirmForfeit(slot) {
+            boardFrontierShow('Forfeit the Battle?', 'You will lose this Battle.',
+                `<button class="filter-btn exclude game-runaway-btn" type="button" data-act="forfeit">Forfeit</button>`
+                + `<button class="filter-btn include game-runaway-btn" type="button" data-act="stay">Keep Battling</button>`);
+        }
         function guidedCatchAllowed() { // Guided rounds: Catch is only offered before the Battle, and again in phase 6 once the wild Pok\u00e9mon has fainted
             const g = guidedState();
             if (!g) return true;
@@ -17671,6 +17714,8 @@
         function guidedHandleButton(op, slot) {
             if (op === 'playcard') { if (isVirtualDecksEnabledForActiveSave()) beginBattleCardHandPlay(slot); else showBattleArenaNotice('Tap the Battle Card zone to play a card.', slot); return; }
             if (op === 'forfeit') { if (lobbyState.role === null) endBattle({ forfeit: true }); else requestBattlePhase('end'); return; }
+            if (op === 'forfeitask') { confirmForfeit(slot); return; }
+            if (op === 'cleandoneall') { GUIDED_SLOTS.filter(guidedIControl).forEach(sl => guidedOp('cleandone', sl)); return; }
             if (op === 'faint') { const idx = guidedSlotIndexVar(slot); if (idx !== null && idx !== undefined) faintTeamMember(idx); guidedScheduleTick(); renderGuidedBar(); return; }
             if (op === 'swap') { // No Retreat / Escape Prevention: refuse right here, before any swap is set in motion (a Fainted Pok\u00e9mon can still be replaced)
                 const occ = getBattleSlotMember(slot), rec = getBattleRecordStore();
@@ -28581,6 +28626,7 @@
             const runAwayBtn = e.target.closest('.game-runaway-btn');
             if (runAwayBtn) {
                 closeFrontierOverlay();
+                if (runAwayBtn.dataset.act === 'forfeit') { guidedHandleButton('forfeit', 'attacker'); return; }
                 if (runAwayBtn.dataset.act === 'run') endBattle({ noOutcome: true }); // clears the Arena; a wild Pok\u00e9mon is left face-up on its space
                 return;
             }
@@ -32615,10 +32661,12 @@
             if (a.resolved) {
                 html += '<button class="filter-btn include game-catch-close-btn" type="button">Continue</button>';
             } else {
-                if (!sf || a.roll === null || a.canReroll) html += `<button class="filter-btn game-catch-roll-btn" type="button">${a.roll === null ? 'Roll Catch Die' : 'Roll Catch Die Again'}</button>`;
                 if (!a.cardId && !(sf && !sf.frontier) && a.roll === null) html += '<button class="filter-btn game-catch-play-card-btn" type="button">Play a Catch Card</button>';
-                html += `<button class="filter-btn include game-catch-finish-btn" type="button"${missed ? ' disabled' : ''}>Caught \u2014 Add to Team</button>`;
-                html += `<button class="filter-btn exclude game-catch-fail-btn" type="button"${caught ? ' disabled' : ''}>Failed to Catch</button>`;
+                if (!sf || a.roll === null || a.canReroll) html += `<button class="filter-btn game-catch-roll-btn" type="button">${a.roll === null ? 'Roll Catch Die' : 'Roll Catch Die Again'}</button>`;
+                if (!isVirtualDecksEnabledForActiveSave()) { // Virtual saves roll the die for you: nothing to report by hand
+                    html += `<button class="filter-btn include game-catch-finish-btn" type="button"${missed ? ' disabled' : ''}>Caught \u2014 Add to Team</button>`;
+                    html += `<button class="filter-btn exclude game-catch-fail-btn" type="button"${caught ? ' disabled' : ''}>Failed to Catch</button>`;
+                }
                 html += '<button class="filter-btn game-catch-close-btn" type="button">Close</button>';
             }
             html += '</div>';
