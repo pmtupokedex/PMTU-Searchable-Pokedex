@@ -17507,6 +17507,21 @@
         };
         const guidedBtn = (op, slot, label, disabled, note) => `<button type="button" class="filter-btn include game-guided-btn" data-op="${op}" data-slot="${slot}"${disabled ? ' disabled' : ''}>${escapeHtml(label)}${note ? `<span class="game-battle-move-from">${escapeHtml(note)}</span>` : ''}</button>`;
         function guidedSlotIndexVar(slot) { return slot === 'attacker' ? battleAttackerMemberIndex : battleDefenderMemberIndex; }
+        function guidedUiActive() { // Guided Rounds own the Arena's buttons: the classic row (Begin / Next Round / End ...) is not shown at all
+            return !!guidedState() || (!battleInProgress && guidedIsAuthority() && guidedRoundsPref);
+        }
+        function guidedBarBattleButton(op, label, cls, disabled) { return `<button type="button" class="filter-btn ${cls} game-guided-btn" data-op="${op}" data-slot="attacker"${disabled ? ' disabled' : ''}>${escapeHtml(label)}</button>`; }
+        function buildGuidedPreHtml() { // before the Battle begins (Guided Rounds on): Begin / Battle This Pok\u00e9mon, Catch, Run Away, and the Guided Rounds switch
+            const attackerIn = !!getBattleSlotMember('attacker'), defenderIn = !!getBattleSlotMember('defender');
+            const spectating = isArenaSpectatorOfPlayerBattle();
+            const npcSide = arenaNpcSide(), npcOptions = !!npcSide && canUseArenaNpcOptions(npcSide);
+            let buttons = guidedBarBattleButton('begin', npcOptions ? 'Battle This Pok\u00e9mon' : 'Begin Battle', 'include', npcOptions ? spectating : (!(attackerIn && defenderIn) || spectating));
+            if (guidedSlotKind('defender') === 'wild' && canCatchWildDefender() && guidedCatchAllowed()) buttons += guidedBarBattleButton('catch', 'Catch This Pok\u00e9mon', '', false);
+            if (npcOptions) buttons += guidedBarBattleButton('runaway', 'Run Away', 'exclude', spectating || !canIEndArenaBattle());
+            buttons += guidedBarBattleButton('guidedtoggle', 'Guided Rounds: On', 'include', false).replace('title=', 'title=');
+            const text = (attackerIn && defenderIn) || npcOptions ? 'Ready when you are: each Round will run in six phases.' : 'Choose a Pok\u00e9mon for each side of the Arena, then begin the Battle.';
+            return `<div class="game-guided-title">Before the Battle</div><div class="game-guided-text">${escapeHtml(text)}</div><div class="game-guided-actions">${buttons}</div>`;
+        }
         function buildGuidedBarHtml(g) {
             const info = GUIDED_PHASE_INFO[g.phase] || [0, ''];
             const mine = GUIDED_SLOTS.filter(guidedIControl);
@@ -17562,6 +17577,11 @@
                 } else if (r.step === 'over') { text = 'The opponent has no Pok\u00e9mon left. The battle is won: end it when you are ready.'; }
                 else { text = isBattleNextRoundBlocked() ? 'The next round is waiting: a fainted Pok\u00e9mon still needs a replacement.' : 'Starting the next round\u2026'; }
             }
+            if (g.phase === 'replace') { // the Battle can be ended from here: Catch (wild Pok\u00e9mon fainted), End Battle / Run Away
+                if (guidedCatchAllowed() && guidedSlotKind('defender') === 'wild' && canCatchWildDefender()) buttons += guidedBarBattleButton('catch', 'Catch This Pok\u00e9mon', '', false);
+                const spectating = isArenaSpectatorOfPlayerBattle(), over = g.rep && g.rep.step === 'over';
+                buttons += guidedBarBattleButton('endbattle', guidedEndButtonIsRunAway() ? 'Run Away' : 'End Battle', 'exclude' + ((isBattleNextRoundBlocked() || over) ? ' battle-next-round-hint' : ''), spectating || !canIEndArenaBattle());
+            }
             return `<div class="game-guided-title">Phase ${info[0]} of 6 \u00b7 ${escapeHtml(info[1])}</div><div class="game-guided-text">${escapeHtml(text)}</div><div class="game-guided-actions">${buttons}</div>`;
         }
         function renderGuidedBar() {
@@ -17574,8 +17594,11 @@
             const bar = document.getElementById('game-battle-guided-bar');
             if (!bar) return;
             const g = guidedState();
-            bar.style.display = g ? '' : 'none';
-            bar.innerHTML = g ? buildGuidedBarHtml(g) : '';
+            const pre = !g && guidedUiActive();
+            bar.style.display = (g || pre) ? '' : 'none';
+            bar.innerHTML = g ? buildGuidedBarHtml(g) : (pre ? buildGuidedPreHtml() : '');
+            const controls = document.getElementById('game-battle-controls');
+            if (controls) controls.style.display = guidedUiActive() ? 'none' : '';
             guidedUpdateLockButtons();
         }
 
@@ -17652,6 +17675,16 @@
             if (op === 'swap') { // No Retreat / Escape Prevention: refuse right here, before any swap is set in motion (a Fainted Pok\u00e9mon can still be replaced)
                 const occ = getBattleSlotMember(slot), rec = getBattleRecordStore();
                 if (occ && battleMemberEscapeLocked(rec, occ)) { showBattleArenaNotice(`${getBattleMemberDisplay(occ).name || 'This Pok\u00e9mon'} can\u2019t be switched out (${battleEscapeLockName(rec, occ)}).`, slot); return; }
+            }
+            if (op === 'begin') { if (arenaNpcSide() && canUseArenaNpcOptions(arenaNpcSide())) battleThisPokemon(); else beginBattle(); return; }
+            if (op === 'catch') { openCatchOverlay(); return; }
+            if (op === 'runaway') { confirmRunAway(); return; }
+            if (op === 'endbattle') { if (guidedEndButtonIsRunAway()) confirmRunAway(); else endBattleFromButton(); return; }
+            if (op === 'guidedtoggle') {
+                guidedRoundsPref = !guidedRoundsPref;
+                try { localStorage.setItem('ptb_guided_rounds', guidedRoundsPref ? '1' : '0'); } catch (err) { /* no storage */ }
+                renderBattleControls();
+                return;
             }
             if (op === 'pickswap') { guidedOpenSwapPicker(slot); return; }
             if (op === 'pickprompt') { guidedRunPrompt(slot); return; }
@@ -31342,7 +31375,7 @@
             if (guidedToggleEl) {
                 guidedRoundsPref = !guidedRoundsPref;
                 try { localStorage.setItem('ptb_guided_rounds', guidedRoundsPref ? '1' : '0'); } catch (err) { /* no storage */ }
-                renderGuidedBar();
+                renderBattleControls();
                 return;
             }
             const guidedBtnEl = e.target.closest('.game-guided-btn');
