@@ -16587,6 +16587,7 @@
             } else endBtn.textContent = 'End Battle';
             renderGuidedBar();
             guidedScheduleTick();
+            if (typeof battleSyncTypeBadges === 'function') setTimeout(battleSyncTypeBadges, 0); // a Type taken by Transform / Conversion shows on the slot card as soon as anything refreshes
             renderAllBattleZones();
             syncBattleHalfThemes();
             try { reportMyBattleReplacementState(); } catch (e) { /* lobby not ready yet */ }
@@ -17848,7 +17849,7 @@
             const want = /hangry/i.test(member.name || '') ? /full belly/i : /hangry/i;
             const target = names.find(n => want.test(n)) || names.find(n => n !== member.name);
             const entry = target && POKEMON_BY_NAME[target];
-            if (!entry) { showGameToast('Aura Wheel: Morpeko should change form, but the other Morpeko form was not found in the Pok\u00e9mon data. Switch it by hand.'); return false; }
+            if (!entry) { showBattleArenaNotice('Aura Wheel: Morpeko should change form, but the other Morpeko form was not found in the Pok\u00e9mon data. Switch it by hand.'); return false; }
             const hpRule = getHpRule(getActiveSaveData()), oldMax = getTeamMemberHpMax(member, hpRule);
             member.dex = (entry.tags && entry.tags[0]) || member.dex || '';
             member.name = entry.name;
@@ -17856,7 +17857,7 @@
             member.shinysrc = entry.shinysrc || '';
             reconcileTeamMemberHpAcrossFormChange(member, hpRule, oldMax, 1);
             battleStatusPersist(index);
-            showGameToast('Aura Wheel: Morpeko changed to ' + entry.name + (member.dynamaxed ? ' (still Dynamaxed).' : '.'));
+            showBattleArenaNotice('Aura Wheel: Morpeko changed to ' + entry.name + (member.dynamaxed ? ' (still Dynamaxed).' : '.'), battleSlotOfMember(member) || undefined);
             return true;
         }
         function battleStatusClear(index, member) {
@@ -17897,7 +17898,7 @@
                 const sleepers = battleStatusOwnMembers().filter(x => x.member.status === 'sleep');
                 if (!sleepers.length) { battleStatusTaskFinish(key); return; }
                 sleepers.forEach(x => battleStatusClear(x.index, x.member)); // no prompt: the Sleep cards just go, and a toast says so
-                showGameToast('Uproar: ' + sleepers.map(x => name(x.member)).join(', ') + ' woke up' + '. No Pok\u00e9mon can gain Sleep for the rest of the Battle.');
+                showBattleArenaNotice('Uproar: ' + sleepers.map(x => name(x.member)).join(', ') + ' woke up' + '. No Pok\u00e9mon can gain Sleep for the rest of the Battle.');
                 battleStatusTaskFinish(key);
                 return;
             }
@@ -17912,7 +17913,7 @@
                 const why = battleStatusWhy(member, index, t.status, !!t.replace);
                 if (t.overlay && !(why && t.replace)) { // (Rest that can't give Sleep still discards the old card: the plain prompt below) the Status corner overlay, with the Status already chosen (or a toast when it can't be given)
                     if (member.fainted) { battleStatusTaskFinish(key); return; }
-                    if (why) { showGameToast(`${name(member)} can\u2019t gain ${battleStatusName(t.status)}: ${why}`); battleStatusTaskFinish(key); return; }
+                    if (why) { showBattleArenaNotice(`${name(member)} can\u2019t gain ${battleStatusName(t.status)}: ${why}`, battleSlotOfMember(member) || undefined); battleStatusTaskFinish(key); return; }
                     battleStatusTaskOverlayKey = key;
                     openTeamStatusOverlay(index);
                     selectPendingTeamStatus(t.status);
@@ -17934,7 +17935,7 @@
                 if (!member.status || (t.only && member.status !== t.only)) { battleStatusTaskFinish(key); return; }
                 const had = battleStatusName(member.status);
                 battleStatusClear(index, member); // no prompt: the Status card is discarded and a toast says so
-                showGameToast(`${t.why}: ${name(member)} discarded its ${had} Status card.`);
+                showBattleArenaNotice(`${t.why}: ${name(member)} discarded its ${had} Status card.`, battleSlotOfMember(member) || undefined);
                 battleStatusTaskFinish(key);
                 return;
             }
@@ -17960,7 +17961,7 @@
                 if (t.kind === 'uproar') battleStatusOwnMembers().forEach(x => { if (x.member.status === 'sleep') battleStatusClear(x.index, x.member); });
                 else {
                     const found = battleStatusFind(t.uid);
-                    if (found && t.kind === 'set') { if (!battleStatusGive(found.index, found.member, t.status, t.counter, !!t.replace)) { if (t.replace) battleStatusClear(found.index, found.member); else showGameToast(t.why + ': it fails.'); } }
+                    if (found && t.kind === 'set') { if (!battleStatusGive(found.index, found.member, t.status, t.counter, !!t.replace)) { if (t.replace) battleStatusClear(found.index, found.member); else showBattleArenaNotice(t.why + ': it fails.'); } }
                     else if (found && t.kind === 'clear' && (!t.only || found.member.status === t.only)) battleStatusClear(found.index, found.member);
                 }
             } else if (act === 'pick') {
@@ -19025,7 +19026,7 @@
                 record.typeOverrideRound[uid] = record.round;
             }
             record.typeOverride[uid] = types;
-            if (typeof setTimeout === 'function' && typeof battleSyncTypeBadges === 'function') setTimeout(battleSyncTypeBadges, 0); // the slot card shows the new Type at once
+            if (typeof setTimeout === 'function' && typeof battleSyncTypeBadges === 'function') { setTimeout(battleSyncTypeBadges, 0); setTimeout(() => { battleTypeBadgeDrawn = ''; battleSyncTypeBadges(); }, 300); } // the slot card shows the new Type at once (and once more after the effect's own redraws have settled)
         }
         const BATTLE_EFFECT_STATUS = { conf_self: 'confused', conf_opp: 'confused', burn: 'burned', freeze: 'frozen', pois: 'poisoned', sleep: 'sleep', para: 'paralyzed', curse: 'cursed' };
         function battleAutoStatusTasks(record, slotName, side) { // Guided Rounds: a Move Effect that gives a Status Condition (wconf, bconf, bburn, bsleep...) opens the target's Status overlay with it chosen, once the effect applies
@@ -19514,7 +19515,7 @@
                 } else if (lobbyState.role === 'host') hostApplyBattleLullaby('host');
                 else record.lullaby = true;
                 const name = (CARDS_BY_ID[cards[0].cardId] || {}).name || 'Radio: PKMN Lullaby';
-                showGameToast(name + ': a counter was spent. Pok\u00e9mon that use a Move this battle fall asleep at the next round.');
+                showBattleArenaNotice(name + ': a counter was spent. Pok\u00e9mon that use a Move this battle fall asleep at the next round.');
             } catch (err) { /* never get in the way of the battle */ }
         }
         function hostApplyBattleLullaby(peerKey) {
@@ -20450,7 +20451,7 @@
                 record[n.key][uid] = n.move;
                 if (n.key === 'transform' && was !== n.move) { const t = getBattleMoveType(n.move); if (BATTLE_MOVE_TYPE_NAMES.includes(t)) battleSetTypeOverride(record, uid, [t]); } // Transform: the user's Type becomes that Move's printed Type
             } else if (n.kind === 'typeset' && types.length) battleSetTypeOverride(record, uid, types);
-            else if (n.kind === 'typeonce' && types.length) { if (!record.typeOnce || typeof record.typeOnce !== 'object') record.typeOnce = {}; record.typeOnce[uid] = { round: record.round, types }; if (typeof setTimeout === 'function') setTimeout(battleSyncTypeBadges, 0); } // this Round only
+            else if (n.kind === 'typeonce' && types.length) { if (!record.typeOnce || typeof record.typeOnce !== 'object') record.typeOnce = {}; if (typeof setTimeout === 'function') setTimeout(battleSyncTypeBadges, 0); record.typeOnce[uid] = { round: record.round, types }; if (typeof setTimeout === 'function') setTimeout(battleSyncTypeBadges, 0); } // this Round only
         }
         function battleSendCopyNote(slot, note) {
             if (lobbyState.role === 'guest') { requestBattleDice(slot, { action: 'copy-note', note }); return; }
@@ -20689,6 +20690,12 @@
             if (!record || !Array.isArray(record.restrict)) return;
             record.restrict = record.restrict.filter(r => !(r.src === srcUid && r.round === record.round && (!lockOnly || r.kind === 'disable' || r.kind === 'taunt')));
         }
+        function battleKeepsSwappedAwayMove(slotName, member, moveName) { // Trick / Switcheroo / Thief / Covet taught by an Attach Card: if its own effect moves that card off the user, the user still uses the Move for the rest of the Round
+            if (!member || !member.uid || !(BATTLE_ATTACH_SWAP_MOVES.includes(moveName) || BATTLE_ATTACH_TAKE_MOVES.includes(moveName)) || !battleInProgress) return false;
+            const rec = getBattleRecordStore();
+            const done = rec && rec.attachSwaps && rec.attachSwaps[rec.round + '|' + member.uid];
+            return !!(done && !done.none);
+        }
         function battleAllMoveButtons(member, slotName, moves) { // every Move button before any restriction removes some
             const list = moves || getBattleMemberMoves(member), own = !moves;
             const become = (n, i) => { const to = (slotName && !member.dynamaxed) ? battleBecomesMove(slotName, member, n, own ? i : undefined) : null; return Object.assign(to ? { name: to, base: n } : { name: n, base: null }, own ? { inst: i } : {}); };
@@ -20784,7 +20791,8 @@
             const buttons = (member && battleInProgress) ? getBattleMemberMoveButtons(member, slotName) : [];
             const shown = (member && battleInProgress) ? getBattleMemberMoveButtonsShown(member, slotName) : [];
             const selectedName = battleCalcMoveName[slotName];
-            if (selectedName && !battleCalcFrozenPhase() && !buttons.some(b => b.name === selectedName && (b.base || null) === (battleCalcBaseMove[slotName] || null))) { // (not once the Round's result is decided: a Status that arrives then doesn't swap the Move)
+            if (selectedName && member && battleKeepsSwappedAwayMove(slotName, member, selectedName) && !shown.some(b => b.name === selectedName)) shown.push({ name: selectedName, base: null }); // the card that taught it has moved away, but the Move is still in use this Round
+            if (selectedName && !battleCalcFrozenPhase() && !battleKeepsSwappedAwayMove(slotName, member, selectedName) && !buttons.some(b => b.name === selectedName && (b.base || null) === (battleCalcBaseMove[slotName] || null))) { // (not once the Round's result is decided: a Status that arrives then doesn't swap the Move)
                 resetBattleCalcResult(slotName);
                 const forcedStruggle = buttons.find(b => b.forcedBy && b.name === BATTLE_STRUGGLE_MOVE_NAME);
                 if (forcedStruggle && !battleStruggleSwitching[slotName] && (canIChooseBattleMoves(slotName) || lobbyState.role === 'host' || lobbyState.role === null)) {
