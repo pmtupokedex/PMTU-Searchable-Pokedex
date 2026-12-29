@@ -554,8 +554,6 @@
                 </div>
                 <p class="game-screen-title">Battle Arena</p>
 
-                <div class="game-team-release-banner game-battle-notice-banner" id="game-battle-notice-banner"></div>
-
                 <div class="game-battle-arena">
                     <div class="game-battle-half game-battle-defender">
                         <p class="game-battle-half-label" id="game-battle-defender-label">Defender</p>
@@ -580,6 +578,8 @@
                         </div>
                     </div>
 
+                    <div class="game-team-release-banner game-battle-notice-banner" id="game-battle-notice-banner-defender"></div>
+
                     <div class="game-guided-bar" id="game-battle-guided-bar" style="display: none;"></div>
 
                     <div class="game-battle-controls" id="game-battle-controls">
@@ -591,6 +591,8 @@
                         <button class="filter-btn include" id="game-battle-reveal-cards-btn" style="display: none;">Reveal Battle Cards</button>
                         <button class="filter-btn exclude" id="game-battle-end-btn" style="display: none;">End Battle</button>
                     </div>
+
+                    <div class="game-team-release-banner game-battle-notice-banner" id="game-battle-notice-banner-attacker"></div>
 
                     <div class="game-battle-half game-battle-attacker">
                         <div class="game-battle-slot-row">
@@ -5237,7 +5239,7 @@
             const opener = slot === 'attacker' ? openBattleAttackerPicker : openBattleDefenderPicker;
             const members = (getActiveSaveData().team && getActiveSaveData().team.members) || [];
             if (!members.length) {
-                showBattleArenaNotice('You have no Pok\u00e9mon on your team to Battle with.');
+                showBattleArenaNotice('You have no Pok\u00e9mon on your team to Battle with.', slot);
                 return;
             }
             if (isActiveSaveReadOnly()) { opener(); return; }
@@ -15654,14 +15656,16 @@
             }
         }
 
-        function showBattleArenaNotice(message) {
+        function showBattleArenaNotice(message, slot) { // the box appears next to the side it is about: Defender's above the Phase box, Attacker's below it
             if (currentGameScreen !== 'battle') { showGameToast(message); return; }
-            const el = document.getElementById('game-battle-notice-banner');
-            if (!el) return;
+            const els = { defender: document.getElementById('game-battle-notice-banner-defender'), attacker: document.getElementById('game-battle-notice-banner-attacker') };
+            const side = (slot === 'attacker' || slot === 'defender') ? slot : 'defender'; // no side given: the middle of the Arena, beside the Phase box
+            if (!els[side]) return;
             clearTimeout(battleNoticeTimer);
-            el.textContent = message;
-            el.classList.add('visible');
-            battleNoticeTimer = setTimeout(() => el.classList.remove('visible'), 4000);
+            Object.values(els).forEach(e => { if (e) e.classList.remove('visible'); });
+            els[side].textContent = message;
+            els[side].classList.add('visible');
+            battleNoticeTimer = setTimeout(() => els[side].classList.remove('visible'), 5000);
         }
 
         let battleZones = {
@@ -15749,7 +15753,7 @@
         }
 
         function handleBattleZoneTap(slotName, zoneName) {
-            if (isArenaSpectatorOfPlayerBattle()) { showBattleArenaNotice(BATTLE_SPECTATOR_ZONES_MESSAGE); return; }
+            if (isArenaSpectatorOfPlayerBattle()) { showBattleArenaNotice(BATTLE_SPECTATOR_ZONES_MESSAGE, slotName); return; }
             if (zoneName === 'fieldEffect') {
                 openBattleFieldOverlay(slotName);
                 return;
@@ -15760,7 +15764,7 @@
                 return;
             }
             const zone = BATTLE_ZONES[zoneName];
-            if (zone) showBattleArenaNotice(zone.placeholderNotice);
+            if (zone) showBattleArenaNotice(zone.placeholderNotice, slotName);
         }
 
         let soloBattleFields = { attacker: null, defender: null };
@@ -15802,7 +15806,7 @@
         }
 
         function requestBattleFieldEffect(slot, cardId) {
-            if (cardId && battleFieldBlocked()) { showBattleArenaNotice('G-Max Wind Rage: no more Field Move cards can be put into play this Battle.'); return false; }
+            if (cardId && battleFieldBlocked()) { showBattleArenaNotice('G-Max Wind Rage: no more Field Move cards can be put into play this Battle.', slot); return false; }
             if (lobbyState.role === 'guest') {
                 if (lobbyState.hostConn && lobbyState.hostConn.open) {
                     lobbyState.hostConn.send({ type: 'battle-field-set', slot, cardId: cardId || null });
@@ -16076,12 +16080,12 @@
             const zoneCard = battleZones[slotName].battleCard;
             if (zoneCard && zoneCard.faceUp) { viewRevealedBattleCard(zoneCard); return; }
             if (zoneCard && isMyBattleCard(zoneCard)) { openBattleFieldOverlay(slotName, 'battleCard'); return; }
-            if (zoneCard) { showBattleArenaNotice('A Battle Card is facedown here.'); return; }
+            if (zoneCard) { showBattleArenaNotice('A Battle Card is facedown here.', slotName); return; }
             const reason = getBattleCardBlockReason(slotName);
-            if (reason) { showBattleArenaNotice(reason); return; }
+            if (reason) { showBattleArenaNotice(reason, slotName); return; }
             if (isVirtualDecksEnabledForActiveSave()) {
                 if (isActiveSaveReadOnly()) {
-                    showBattleArenaNotice('This save is read-only, so cards can\u2019t be played from its hand.');
+                    showBattleArenaNotice('This save is read-only, so cards can\u2019t be played from its hand.', slotName);
                     return;
                 }
                 beginBattleCardHandPlay(slotName);
@@ -16310,11 +16314,11 @@
         function guardBattleDiceAction(slotName, kind) { // kind: which guided-rounds phase this action belongs to (attackDie, effectDie, counts, exclude, item)
             if (!battleInProgress) return false;
             if (!canIChooseBattleMoves(slotName)) {
-                showBattleArenaNotice(getMyBattleMoveLockReason(slotName, 'dice'));
+                showBattleArenaNotice(getMyBattleMoveLockReason(slotName, 'dice'), slotName);
                 return false;
             }
             const guidedWhy = kind ? guidedGateReason(kind, slotName) : '';
-            if (guidedWhy) { showBattleArenaNotice(guidedWhy); return false; }
+            if (guidedWhy) { showBattleArenaNotice(guidedWhy, slotName); return false; }
             return true;
         }
 
@@ -16324,7 +16328,7 @@
             if (lobbyState.role !== null) { requestBattleDice(slotName, { action: 'roll-attack', counts }); return; }
             const firstAttackRoll = !(battleDiceResults[slotName].attack && battleDiceResults[slotName].attack.length);
             const finalWhy = guidedFirstRollFinal(guidedState(), battleDiceResults[slotName]);
-            if (finalWhy) { showBattleArenaNotice(finalWhy); return; }
+            if (finalWhy) { showBattleArenaNotice(finalWhy, slotName); return; }
             battleDiceResults[slotName].attack = applyBattleAdvantageDrop(slotName, generateBattleAttackRolls(counts), battleDiceCounts[slotName]);
             noteBattleMoveUsed(battleRecord, slotName, getBattleSlotMember(slotName)); // Radio: PKMN Lullaby
             if (firstAttackRoll) { // the user is committed to the Move now
@@ -16338,7 +16342,7 @@
             if (!guardBattleDiceAction(slotName, 'reroll')) return;
             const grant = getBattleRerollGrant(getBattleBonusCards(slotName));
             const reason = getBattleRerollBlockReason(grant, battleRerollsUsed[slotName], battleDiceResults[slotName].attack) || guidedRerollBlock(guidedState(), getBattleSlotMember, slotName);
-            if (reason) { showBattleArenaNotice(reason); return; }
+            if (reason) { showBattleArenaNotice(reason, slotName); return; }
             if (lobbyState.role !== null) { requestBattleDice(slotName, { action: 'reroll-attack' }); berryUseAfterReroll(slotName, grant); return; }
             battleDiceResults[slotName].attack = applyBattleAdvantageDrop(slotName, generateBattleAttackRolls(countBattleDiceFromRolls(battleDiceResults[slotName].attack)), battleDiceCounts[slotName]);
             battleDiceResults[slotName].rerolled = true;
@@ -16362,8 +16366,8 @@
 
         function rollBattleEffectDie(slotName) {
             if (!guardBattleDiceAction(slotName, 'effectDie')) return;
-            if (Number.isFinite(battleDiceResults[slotName].effectSecond)) { showBattleArenaNotice('The second Effect Die roll can\u2019t be rerolled.'); return; }
-            if (Number.isFinite(battleDiceResults[slotName].effectFirst) && !battleExtraRollPending(slotName)) { showBattleArenaNotice('The Effect Die was already rolled this Round, and this Move doesn\u2019t call for another roll.'); return; }
+            if (Number.isFinite(battleDiceResults[slotName].effectSecond)) { showBattleArenaNotice('The second Effect Die roll can\u2019t be rerolled.', slotName); return; }
+            if (Number.isFinite(battleDiceResults[slotName].effectFirst) && !battleExtraRollPending(slotName)) { showBattleArenaNotice('The Effect Die was already rolled this Round, and this Move doesn\u2019t call for another roll.', slotName); return; }
             if (lobbyState.role !== null) { requestBattleDice(slotName, { action: 'roll-effect' }); return; }
             const firstEffectRoll = battleDiceResults[slotName].effect === null || battleDiceResults[slotName].effect === undefined; // later rolls (rare effects) are shown, but only the first one counts
             const directSecond = firstEffectRoll && battleSecondOnlyDirect(slotName);
@@ -16378,17 +16382,17 @@
             if (directSecond) {
                 battleDiceResults[slotName].effectSecond = battleDiceResults[slotName].effect;
                 const summary = battleExtraRollSummary(slotName);
-                if (summary) showBattleArenaNotice(summary);
+                if (summary) showBattleArenaNotice(summary, slotName);
             } else if (firstEffectRoll) {
                 battleDiceResults[slotName].effectFirst = battleDiceResults[slotName].effect;
                 battleDiceResults[slotName].effectFirstBonus = battleDiceResults[slotName].effectBonus;
                 battleDiceResults[slotName].effectFirstRaw = battleDiceResults[slotName].effectRaw;
                 const summary = battleEffectDieMoveSummary(slotName);
-                if (summary) showBattleArenaNotice(summary);
+                if (summary) showBattleArenaNotice(summary, slotName);
             } else if (!Number.isFinite(battleDiceResults[slotName].effectSecond)) {
                 battleDiceResults[slotName].effectSecond = battleDiceResults[slotName].effect; // 'Roll the Effect Die again': the second roll
                 const summary = battleExtraRollSummary(slotName);
-                if (summary) showBattleArenaNotice(summary);
+                if (summary) showBattleArenaNotice(summary, slotName);
             }
             refreshBattleDice(slotName);
         }
@@ -17086,7 +17090,7 @@
             const g = guidedState();
             if (!g || g.phase !== 'effects' || !guidedBecomePending(slot)) return;
             const name = battleCalcMoveName[slot], member = getBattleSlotMember(slot);
-            const giveUp = why => { if (why) showBattleArenaNotice(why); guidedOp('becomedone', slot); };
+            const giveUp = why => { if (why) showBattleArenaNotice(why, slot); guidedOp('becomedone', slot); };
             if (!guidedBecomeNeeded(slot)) { guidedScheduleTick(); return; }
             const via = battleCalcBaseMove[slot] || undefined;
             if (BATTLE_LATE_FOE_MOVES.includes(name)) { openBattleManualOverlay(slot, name, battleCalcBaseMove[slot] || null, name, 'oppmove', { moves: battleFoeMovesFor(slot), text: `${name}: select one of the opponent Pok\u00e9mon\u2019s Moves.` }); return; }
@@ -17181,7 +17185,7 @@
                 try { selectBattleMove(slot, BATTLE_STRUGGLE_MOVE_NAME, null); } finally { guidedBypass = false; }
             }
             const member = getBattleSlotMember(slot);
-            showBattleArenaNotice(`${member ? (getBattleMemberDisplay(member).name || 'The Pok\u00e9mon') : 'The Pok\u00e9mon'} can\u2019t use ${was || 'its Move'} and uses Struggle instead.`);
+            showBattleArenaNotice(`${member ? (getBattleMemberDisplay(member).name || 'The Pok\u00e9mon') : 'The Pok\u00e9mon'} can\u2019t use ${was || 'its Move'} and uses Struggle instead.`, slot);
             return was;
         }
 
@@ -17268,7 +17272,7 @@
                 if (st.record && st.record.guided) st.record.guided.locked.attacker = false;
                 playMemberCry(next);
                 if (lobbyState.connections) lobbyState.connections.forEach(({ conn }) => { if (conn.open) conn.send({ type: 'battle-notice', reason: message }); });
-                showBattleArenaNotice(message);
+                showBattleArenaNotice(message, slot);
                 broadcastBattleArenaState();
                 return true;
             }
@@ -17282,7 +17286,7 @@
             battleEnteredThisRound.attacker = true;
             noteSoloBattleParticipants();
             playMemberCry(next);
-            showBattleArenaNotice(message);
+            showBattleArenaNotice(message, slot);
             guidedRefreshUi();
             return true;
         }
@@ -17325,7 +17329,7 @@
             setGameScreen('team');
             beginTeamSendToBattleMode(slot);
             const gg = guidedState(); if (gg && gg.pending && gg.pending.kind === 'swapWinner' && gg.pending.slot === slot) guidedWatchSwapPick(slot);
-            showBattleArenaNotice('Choose the Pok\u00e9mon to send in.');
+            showBattleArenaNotice('Choose the Pok\u00e9mon to send in.', slot);
         }
         function guidedExecutePending(p) { // runs on the device of the Pok\u00e9mon's owner
             const slot = p.slot, options = guidedEligibleIndexes(slot);
@@ -17384,7 +17388,7 @@
         }
         function guidedRunRevival(slot) {
             if (isActiveSaveReadOnly()) return;
-            if (!boardTeamIndexes(m => m.fainted).length) { showBattleArenaNotice('Revival: none of your Pok\u00e9mon are Fainted, so it does nothing and can still be used later.'); guidedOp('revskip', slot); return; }
+            if (!boardTeamIndexes(m => m.fainted).length) { showBattleArenaNotice('Revival: none of your Pok\u00e9mon are Fainted, so it does nothing and can still be used later.', slot); guidedOp('revskip', slot); return; }
             if (guidedPickBusy()) return;
             teamRevivePick = { left: 1, done: 0, guided: { slot } };
             guidedBeginTeamPick();
@@ -17392,12 +17396,12 @@
         function guidedRunHeal(slot) {
             if (isActiveSaveReadOnly()) return;
             const withStatus = boardTeamIndexes(m => m.status);
-            if (!withStatus.length) { showBattleArenaNotice('Status Heal: none of your Pok\u00e9mon have a Status Condition.'); guidedOp('healdone', slot); return; }
+            if (!withStatus.length) { showBattleArenaNotice('Status Heal: none of your Pok\u00e9mon have a Status Condition.', slot); guidedOp('healdone', slot); return; }
             if (guidedPickBusy()) return;
             const rollKey = statusAttnRoundKey() + ':' + slot;
             if (!guidedHealRoll || guidedHealRoll.key !== rollKey) guidedHealRoll = { key: rollKey, n: 1 + Math.floor(Math.random() * 4) }; // the d4 (kept if the picker is reopened)
             const n = guidedHealRoll.n;
-            showBattleArenaNotice(`Status Heal: rolled a d4 \u2014 ${n}. Remove up to ${n} Status Condition${n === 1 ? '' : 's'}.`);
+            showBattleArenaNotice(`Status Heal: rolled a d4 \u2014 ${n}. Remove up to ${n} Status Condition${n === 1 ? '' : 's'}.`, slot);
             teamStatusPick = { guided: { slot, rolled: n, left: Math.min(n, withStatus.length), done: 0 } };
             guidedBeginTeamPick();
         }
@@ -17488,7 +17492,7 @@
             if (op === 'cancelswap') guidedExecKey = ''; // the next "Send a Different Pok\u00e9mon" opens the Team Tracker again
             if (lobbyState.role === null) {
                 const why = guidedApplyOp(battleRecord, op, slot, guidedCtx());
-                if (why) showBattleArenaNotice(why);
+                if (why) showBattleArenaNotice(why, slot);
                 guidedRefreshUi();
                 guidedScheduleTick();
                 return;
@@ -17642,12 +17646,12 @@
         }
 
         function guidedHandleButton(op, slot) {
-            if (op === 'playcard') { if (isVirtualDecksEnabledForActiveSave()) beginBattleCardHandPlay(slot); else showBattleArenaNotice('Tap the Battle Card zone to play a card.'); return; }
+            if (op === 'playcard') { if (isVirtualDecksEnabledForActiveSave()) beginBattleCardHandPlay(slot); else showBattleArenaNotice('Tap the Battle Card zone to play a card.', slot); return; }
             if (op === 'forfeit') { if (lobbyState.role === null) endBattle({ forfeit: true }); else requestBattlePhase('end'); return; }
             if (op === 'faint') { const idx = guidedSlotIndexVar(slot); if (idx !== null && idx !== undefined) faintTeamMember(idx); guidedScheduleTick(); renderGuidedBar(); return; }
             if (op === 'swap') { // No Retreat / Escape Prevention: refuse right here, before any swap is set in motion (a Fainted Pok\u00e9mon can still be replaced)
                 const occ = getBattleSlotMember(slot), rec = getBattleRecordStore();
-                if (occ && battleMemberEscapeLocked(rec, occ)) { showBattleArenaNotice(`${getBattleMemberDisplay(occ).name || 'This Pok\u00e9mon'} can\u2019t be switched out (${battleEscapeLockName(rec, occ)}).`); return; }
+                if (occ && battleMemberEscapeLocked(rec, occ)) { showBattleArenaNotice(`${getBattleMemberDisplay(occ).name || 'This Pok\u00e9mon'} can\u2019t be switched out (${battleEscapeLockName(rec, occ)}).`, slot); return; }
             }
             if (op === 'pickswap') { guidedOpenSwapPicker(slot); return; }
             if (op === 'pickprompt') { guidedRunPrompt(slot); return; }
@@ -18194,7 +18198,7 @@
             if (name === 'Disable') { // select one of the opponent's available Moves (applies when this Move is locked in)
                 const opp = getBattleSlotMember(getBattleOpposingSlotName(slot)), oppSlot = getBattleOpposingSlotName(slot);
                 const keys = opp ? getBattleMemberMoveButtons(opp, oppSlot).filter(b => !b.forcedBy && !isBattleMoveSpent(oppSlot, b.name)).map(battleMoveKey).filter((k, i, a) => a.indexOf(k) === i) : [];
-                if (keys.length <= 1) { battleCalcManualValue[slot] = { moveName: name, value: 0 }; showBattleArenaNotice('Disable has no effect: the opponent has only one available Move.'); return false; }
+                if (keys.length <= 1) { battleCalcManualValue[slot] = { moveName: name, value: 0 }; showBattleArenaNotice('Disable has no effect: the opponent has only one available Move.', slot); return false; }
                 openBattleManualOverlay(slot, moveName, baseMove, name, 'oppmove', { moves: keys, text: 'Disable: select one of the opponent Pok\u00e9mon\u2019s Moves. They can\u2019t use it for the rest of the Battle.' });
                 return true;
             }
@@ -18395,7 +18399,7 @@
             const zone = battleZones[slotName];
             const reason = applyBattleItemUse(battleRecord, slotName, getBattleSlotMember(slotName), zone && zone.battleCard, cardId, on,
                 { moveChosen: !!battleCalcMoveName[slotName], effectRolled: battleDiceResults[slotName].effect !== null && battleDiceResults[slotName].effect !== undefined });
-            if (reason) { showBattleArenaNotice(reason); return; }
+            if (reason) { showBattleArenaNotice(reason, slotName); return; }
             refreshBattleDice(slotName);
         }
         function buildBattleItemButtonHtml(slotName, o, locked) {
@@ -18429,8 +18433,8 @@
         function battleReplenishPick(slotName, cardId) {
             const me = lobbyState.role === null ? 'solo' : (getMyLobbyPlayerId() || 'host');
             if (isActiveSaveReadOnly() || getBattleSlotOwnerId(slotName) !== me || battleCalcMoveName[slotName] !== 'G-Max Replenish') return;
-            if (battleReplenishUsedBy(me)) { showBattleArenaNotice('G-Max Replenish can only be used once per Battle.'); return; }
-            if (!battleReplenishEligibleIds().includes(cardId)) { showBattleArenaNotice('That card is no longer in the discard pile.'); renderBattleMoveDetails(slotName); return; }
+            if (battleReplenishUsedBy(me)) { showBattleArenaNotice('G-Max Replenish can only be used once per Battle.', slotName); return; }
+            if (!battleReplenishEligibleIds().includes(cardId)) { showBattleArenaNotice('That card is no longer in the discard pile.', slotName); renderBattleMoveDetails(slotName); return; }
             if (lobbyState.role === 'guest') {
                 if (!(lobbyState.hostConn && lobbyState.hostConn.open)) { showGameToast('Can\u2019t reach the Host right now \u2014 try again in a moment.'); return; }
                 requestBattleDice(slotName, { action: 'replenish-used' });
@@ -19017,7 +19021,7 @@
                 if (!record.persistDis || typeof record.persistDis !== 'object') record.persistDis = {};
                 if (record.persistDis[dst] === undefined) {
                     record.persistDis[dst] = { round: record.round, src, n: 1 };
-                    showBattleArenaNotice(`${getBattleMemberDisplay(target).name || 'The opponent'} has Disadvantage for the rest of the Battle (until it is switched out).`);
+                    showBattleArenaNotice(`${getBattleMemberDisplay(target).name || 'The opponent'} has Disadvantage for the rest of the Battle (until it is switched out).`, slotName);
                 }
             }
             if ((!only || only === 'lock') && battleSlotHasMoveEffect(slotName, 'lock')) {
@@ -19037,7 +19041,7 @@
             if (!record.payDay || typeof record.payDay !== 'object') record.payDay = {};
             if (record.payDay[key] !== undefined) return;
             record.payDay[key] = ensureMemberUid(member);
-            showBattleArenaNotice(mv + ' paid out! You will choose your reward when the Battle ends.');
+            showBattleArenaNotice(mv + ' paid out! You will choose your reward when the Battle ends.', slotName);
         }
         function battlePayDayClaim(record) { // the Battle has ended: this player's rewards from Pay Day / G-Max Gold Rush / Make It Rain
             if (!record || !record.payDay || isActiveSaveReadOnly()) return;
@@ -19111,7 +19115,7 @@
             if (swap && (guidedSlotKind(slotName) === 'gym' || guidedSlotKind(getBattleOpposingSlotName(slotName)) === 'gym')) { // a Gym Leader / Rival / Elite Four / Titan / Champion Pok\u00e9mon can't take part in a swap
                 const keyG = record.round + '|' + ensureMemberUid(member);
                 if (!record.attachSwaps || typeof record.attachSwaps !== 'object') record.attachSwaps = {};
-                if (!record.attachSwaps[keyG]) { record.attachSwaps[keyG] = { none: true }; showBattleArenaNotice(`${mv} has no effect: Attach Cards can\u2019t be swapped with a Gym Leader or Rival Pok\u00e9mon.`); }
+                if (!record.attachSwaps[keyG]) { record.attachSwaps[keyG] = { none: true }; showBattleArenaNotice(`${mv} has no effect: Attach Cards can\u2019t be swapped with a Gym Leader or Rival Pok\u00e9mon.`, slotName); }
                 return;
             }
             const a = ensureMemberUid(member), b = ensureMemberUid(target);
@@ -20267,7 +20271,7 @@
         function battleReuseBecome(slot, member, base) { // already resolved this Round: the same Move again, not a new draw / roll / pick
             const locked = battleMetronomeLocked(member, base);
             if (!locked) return false;
-            showBattleArenaNotice(`${base} already turned into ${locked.token ? locked.token + ': ' : ''}${locked.move} this Round.`);
+            showBattleArenaNotice(`${base} already turned into ${locked.token ? locked.token + ': ' : ''}${locked.move} this Round.`, slot);
             if (battleCalcBaseMove[slot] === base && battleCalcMoveName[slot] === locked.move) return true; // still selected
             if (base === 'Metronome' && locked.token) battleCalcManualValue[slot] = { moveName: 'Metronome', value: 0, choice: locked.token };
             selectBattleMove(slot, locked.move, base);
@@ -20346,7 +20350,7 @@
             return live.length ? live : null;
         }
         function battleBecomeStruggle(slot, why) { // a Metronome / Nature Power / Sleep Talk that can't resolve: Struggle is the Move that gets used
-            if (why) showBattleArenaNotice(why);
+            if (why) showBattleArenaNotice(why, slot);
             if (guidedState()) {
                 if (!guidedBecomePending(slot)) return;
                 guidedForceStruggle(slot);
@@ -20376,7 +20380,7 @@
             if (owner === 'Mimic' || owner === 'Transform') battleSendCopyNote(slot, { kind: 'keep', key: owner.toLowerCase(), uid: member.uid, move });
         }
         function battleBecomeFail(slot, why) { // the Move can't turn into another: it stays as it is with an Attack Strength of 0 (Guided rounds move on)
-            if (why) showBattleArenaNotice(why);
+            if (why) showBattleArenaNotice(why, slot);
             if (guidedBecomePending(slot)) guidedOp('becomedone', slot);
         }
         function battleReplacedMove(member, n, idx) { // the Move a Mimic / Sketch / Transform on this Pok\u00e9mon has already turned into, or null
@@ -20413,7 +20417,7 @@
                 battleMetronomeRequestDraw(member, (drawn, cancelled) => {
                     battleMetronomePending[slot] = 0;
                     if (!drawn) { if (!cancelled) battleBecomeStruggle(slot, 'No Tokens Left to Draw: Metronome can\u2019t resolve, so Struggle is used.'); return; }
-                    showBattleArenaNotice(`Metronome drew ${drawn.token}: ${drawn.move}.` + (drawn.skipped ? ` (${drawn.skipped} token${drawn.skipped === 1 ? '' : 's'} with a Move Metronome can\u2019t use went back to the pool.)` : ''));
+                    showBattleArenaNotice(`Metronome drew ${drawn.token}: ${drawn.move}.` + (drawn.skipped ? ` (${drawn.skipped} token${drawn.skipped === 1 ? '' : 's'} with a Move Metronome can\u2019t use went back to the pool.)` : ''), slot);
                     battleCalcManualValue[slot] = { moveName: 'Metronome', value: 0, drawn: drawn.token, choice: ['Mimic', 'Sketch', 'Transform'].includes(drawn.move) ? undefined : drawn.token }; // carries the token (for its STAB) with the pick; a Move that needs its own pick replaces it (a copied Move takes the Pok\u00e9mon it copies from)
                     if (battleCalcManualValue[slot].choice === undefined) delete battleCalcManualValue[slot].choice;
                     selectBattleMove(slot, drawn.move, 'Metronome');
@@ -20435,7 +20439,7 @@
             }
             if (name === 'Sleep Talk') {
                 if (member.status !== 'sleep') {
-                    if (via || guidedState()) battleBecomeStruggle(slot, 'Sleep Talk: the user is not asleep, so Struggle is used.'); else showBattleArenaNotice('Sleep Talk can only be selected while the user has Sleep.');
+                    if (via || guidedState()) battleBecomeStruggle(slot, 'Sleep Talk: the user is not asleep, so Struggle is used.'); else showBattleArenaNotice('Sleep Talk can only be selected while the user has Sleep.', slot);
                     return true;
                 }
                 const rec = getBattleRecordStore(), lk = rec && rec.stPick && member.uid && rec.stPick[member.uid];
@@ -20447,7 +20451,7 @@
                     if (rec && lobbyState.role === null && member.uid) { if (!rec.stPick || typeof rec.stPick !== 'object') rec.stPick = {}; rec.stPick[member.uid] = { round: rec.round, pick }; }
                 }
                 const shown = battleReplacedMove(member, pick), final = shown || pick;
-                showBattleArenaNotice(`Sleep Talk picked ${pick}${shown ? ' (' + shown + ')' : ''}.`);
+                showBattleArenaNotice(`Sleep Talk picked ${pick}${shown ? ' (' + shown + ')' : ''}.`, slot);
                 if (BATTLE_BECOME_MOVES.includes(final)) { // Mimic / Sketch / Transform: that Move is what gets replaced (not Sleep Talk); Metronome / Nature Power just resolve
                     if (!battleResolveBecoming(slot, final, shown ? pick : null)) battleBecomeFail(slot, `${final} has nothing to turn into, so it has an Attack Strength of 0.`);
                     return true;
@@ -20576,26 +20580,26 @@
                 const avail = getBattleMemberMoveButtons(opp, oppSlot).filter(b => !b.forcedBy && !isBattleMoveSpent(oppSlot, b.name));
                 if (avail.length <= 1 || !key) {
                     record.restrict.push({ kind: 'disable', uid: dst, src, by: mv, round: record.round, key: null });
-                    showBattleArenaNotice(avail.length <= 1 ? `Disable has no effect: ${nm} has only one available Move.` : 'Disable: no Move was picked, so it has no effect.');
+                    showBattleArenaNotice(avail.length <= 1 ? `Disable has no effect: ${nm} has only one available Move.` : 'Disable: no Move was picked, so it has no effect.', slotName);
                     return;
                 }
                 record.restrict.push({ kind: 'disable', uid: dst, src, by: mv, round: record.round, key });
-                showBattleArenaNotice(`${nm} can\u2019t use ${key} for the rest of the Battle (Disable).`);
+                showBattleArenaNotice(`${nm} can\u2019t use ${key} for the rest of the Battle (Disable).`, slotName);
             } else if (kind === 'taunt') {
                 if (mine('taunt')) return;
                 record.restrict.push({ kind: 'taunt', uid: dst, src, by: mv, round: record.round });
-                showBattleArenaNotice(`${nm} can\u2019t select a Move with an Attack Strength of 0 for the rest of the Battle (if it has any other) (Taunt).`);
+                showBattleArenaNotice(`${nm} can\u2019t select a Move with an Attack Strength of 0 for the rest of the Battle (if it has any other) (Taunt).`, slotName);
             } else if (kind === 'torment') {
                 if (record.restrict.some(r => r.kind === 'torment' && r.uid === dst)) return;
                 record.restrict.push({ kind: 'torment', uid: dst, src, by: mv, round: record.round });
-                showBattleArenaNotice(`${nm} can\u2019t use the same Move in consecutive Rounds for the rest of the Battle (${mv}).`);
+                showBattleArenaNotice(`${nm} can\u2019t use the same Move in consecutive Rounds for the rest of the Battle (${mv}).`, slotName);
             } else if (kind === 'encore') {
                 if (mine('encore')) return;
                 const key = battleChosenKey(record, oppSlot);
                 if (!key) return;
                 record.restrict = record.restrict.filter(r => !(r.kind === 'encore' && r.uid === dst));
                 record.restrict.push({ kind: 'encore', uid: dst, src, by: mv, round: record.round, key });
-                showBattleArenaNotice(`${nm} can only select ${key} for the rest of the Battle (Encore).`);
+                showBattleArenaNotice(`${nm} can only select ${key} for the rest of the Battle (Encore).`, slotName);
             }
         }
         function battleRevertRestrictions(record, srcUid, lockOnly) { // the Move became Struggle: what it just set up is undone
@@ -20743,25 +20747,25 @@
         function selectBattleMove(slot, moveName, baseMove, inst) {
             if (inst !== undefined) battleMoveInstPending[slot] = inst; // the button that was clicked (a chain that continues from it, like Sketch's pick, keeps it)
             if (!canIChooseBattleMoves(slot)) {
-                showBattleArenaNotice(getMyBattleMoveLockReason(slot));
+                showBattleArenaNotice(getMyBattleMoveLockReason(slot), slot);
                 return;
             }
             if (isBattleMoveSpent(slot, moveName)) {
-                showBattleArenaNotice(`${moveName} was already used this Battle (Recharge).`);
+                showBattleArenaNotice(`${moveName} was already used this Battle (Recharge).`, slot);
                 return;
             }
             const guidedMoveWhy = guidedGateReason('move', slot, null, { baseMove, moveName }); // Guided rounds: Moves are chosen in phase 1, until locked in
-            if (guidedMoveWhy) { showBattleArenaNotice(guidedMoveWhy); return; }
+            if (guidedMoveWhy) { showBattleArenaNotice(guidedMoveWhy, slot); return; }
             const guidedSel = guidedState(), deferBecome = !!(guidedSel && guidedSel.phase === 'moves' && !baseMove && BATTLE_BECOME_MOVES.includes(moveName) && getBattleSlotMember(slot) && !getBattleSlotMember(slot).dynamaxed);
             const chainMember = getBattleSlotMember(slot);
-            if (moveName === 'Sleep Talk' && ['Mimic', 'Sketch', 'Transform'].includes(baseMove) && chainMember && chainMember.status !== 'sleep') { showBattleArenaNotice('Sleep Talk can only be selected while the user has Sleep.'); return; }
+            if (moveName === 'Sleep Talk' && ['Mimic', 'Sketch', 'Transform'].includes(baseMove) && chainMember && chainMember.status !== 'sleep') { showBattleArenaNotice('Sleep Talk can only be selected while the user has Sleep.', slot); return; }
             if (baseMove && BATTLE_BECOME_MOVES.includes(moveName) && chainMember && !chainMember.dynamaxed && !(guidedSel && guidedSel.phase === 'moves')) { // the pick is itself a Copy Move (drawn by Metronome, picked by Sleep Talk, or what Mimic / Sketch / Transform became): it resolves in turn
                 if (BATTLE_ROUND_LOCKED_BECOMES.includes(baseMove) && lobbyState.role === null) battleNoteMetronomeDrawn(battleRecord, chainMember, moveName, battleCalcManualValue[slot], baseMove);
                 if ((baseMove === 'Mimic' || baseMove === 'Transform') && ['Metronome', 'Nature Power', 'Sleep Talk'].includes(moveName)) battleKeepCopy(slot, chainMember, baseMove, moveName); // it becomes that Move until the Battle ends
                 if (!battleResolveBecoming(slot, moveName, baseMove)) battleBecomeFail(slot, `${moveName} has nothing to turn into, so it has an Attack Strength of 0.`);
                 return;
             }
-            if (deferBecome && moveName === 'Sleep Talk' && getBattleSlotMember(slot).status !== 'sleep') { showBattleArenaNotice('Sleep Talk can only be selected while the user has Sleep.'); return; }
+            if (deferBecome && moveName === 'Sleep Talk' && getBattleSlotMember(slot).status !== 'sleep') { showBattleArenaNotice('Sleep Talk can only be selected while the user has Sleep.', slot); return; }
             if (!baseMove && !deferBecome && battleResolveBecoming(slot, moveName)) return; // Guided rounds: the Move turns into the other one in Phase 3 instead
             if (battlePreSelect(slot, moveName, baseMove)) return;
             const manualName = getBattleManualSourceName(slot, moveName, baseMove);
@@ -20790,7 +20794,7 @@
 
         function pickRandomBattleMove(slotName) {
             if (!canIChooseBattleMoves(slotName)) {
-                showBattleArenaNotice(getMyBattleMoveLockReason(slotName));
+                showBattleArenaNotice(getMyBattleMoveLockReason(slotName), slotName);
                 return;
             }
             const member = getBattleSlotMember(slotName);
@@ -20802,7 +20806,7 @@
                     || computeBattleMoveValue(slotName, b.name, base) !== null;
             });
             if (!usable.length) {
-                showBattleArenaNotice("None of these moves can be calculated yet -- put a Pok\u00e9mon in the other half first.");
+                showBattleArenaNotice("None of these moves can be calculated yet -- put a Pok\u00e9mon in the other half first.", slotName);
                 return;
             }
             const pick = usable[Math.floor(Math.random() * usable.length)];
@@ -20964,7 +20968,7 @@
         }
 
         function confirmBattleSlotReplace(slot, onConfirm) {
-            if (isArenaSlotReplaceBlockedForMe(slot)) { showBattleArenaNotice(BATTLE_OUTSIDER_REPLACE_MESSAGE); return; }
+            if (isArenaSlotReplaceBlockedForMe(slot)) { showBattleArenaNotice(BATTLE_OUTSIDER_REPLACE_MESSAGE, slot); return; }
             const info = getBattleSlotReplaceDescription(slot);
             if (!info) {
                 onConfirm();
