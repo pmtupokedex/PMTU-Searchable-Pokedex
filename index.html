@@ -10048,6 +10048,7 @@
 
             const readOnly = isActiveSaveReadOnly();
             const hand = getLocalHandArray();
+            { const hh = document.getElementById('game-hand-header'); if (hh) hh.textContent = `Your Hand (${hand.length} Card${hand.length === 1 ? '' : 's'})`; }
             if (!hand.length) {
                 getHandGlowOffsets(hand);
                 handEl.style.height = '';
@@ -26039,6 +26040,7 @@
             if (!turnView) return;
             if (!turnsCanEnd()) { showGameToast('It\u2019s ' + (turnView.curName || 'another player') + '\u2019s turn.'); return; }
             { const hold = turnsHoldReason(); if (hold) { showGameToast(hold); return; } }
+            if (boardHandLimitCheck()) return; // over the hand limit: discard first, then the turn ends
             const mine = turnView.cur && turnView.cur === (getMyLobbyPlayerId() || 'host');
             boardAskJump({
                 title: 'End your turn?',
@@ -26047,8 +26049,23 @@
                 onYes: turnsEndNow
             });
         }
-        function turnsEndNow() {
+        const HAND_LIMIT = 8;
+        function boardHandLimitCheck() { // Virtual saves: more than 8 cards in hand when the turn ends -> discard (your choice) down to 8 first. true: the turn is waiting on that
+            if (!isVirtualDecksEnabledForActiveSave() || isActiveSaveReadOnly() || !upkeepIsMyTurn()) return false;
+            if (contestDiscardLeft > 0 && contestDiscardLabel !== 'Hand limit') return false; // another discard is already being made
+            const over = getLocalHandArray().length - HAND_LIMIT;
+            if (over <= 0) { if (contestDiscardLabel === 'Hand limit') contestDiscardLeft = 0; return false; }
+            contestDiscardLabel = 'Hand limit';
+            contestDiscardLeft = over;
+            boardShowHand();
+            showDecksNotice('Hand limit: you can only hold ' + HAND_LIMIT + ' cards at the end of your turn. Choose ' + over + ' card' + (over === 1 ? '' : 's') + ' from your hand to discard.');
+            turnsUpdateButton();
+            if (typeof renderDecksScreen === 'function') renderDecksScreen();
+            return true;
+        }
+        function turnsEndNow(skipHandLimit) {
             { const hold = turnsHoldReason(); if (hold) { showGameToast(hold); return; } }
+            if (skipHandLimit !== true && boardHandLimitCheck()) return;
             const extra = (boardBlimp && upkeepIsMyTurn()) ? boardMoveDone(true) : []; // a move window still open ends with the turn, and counts
             if (upkeepBeginTurnEnd(turnsEndNowFinal, extra)) return;
             turnsEndNowFinal();
@@ -27813,6 +27830,7 @@
             if (contestDiscardLeft > 0) showDecksNotice(label + ': choose ' + (contestDiscardLeft === 1 ? '1 more card' : contestDiscardLeft + ' more cards') + ' to discard.');
             else if (label === 'Contest Hall') { showDecksNotice('Contest Hall: penalty paid.'); contestEnd(); }
             else if (label === 'Blacked out') { showDecksNotice('Blacked out: cards discarded.'); boardBlackoutEndTurn(); }
+            else if (label === 'Hand limit') { showDecksNotice('Hand limit: cards discarded. Your turn ends.'); turnsEndNow(true); }
             else showDecksNotice(label + ': cards discarded.');
             turnsUpdateButton();
             if (typeof renderDecksScreen === 'function') setTimeout(renderDecksScreen, 450);
