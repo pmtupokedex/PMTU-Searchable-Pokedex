@@ -6661,7 +6661,7 @@
             battleWildPokemon = next;
             battleRerollsUsed.defender = 0;
             playMemberCry(next);
-            showBattleArenaNotice(`${getBattleMemberDisplay(next).name || 'The next Pok\u00e9mon'} was sent out!`);
+            showBattleArenaNotice(npcSentOutMessage(next, 'The next Pok\u00e9mon'));
             return true;
         }
 
@@ -8003,11 +8003,15 @@
             if (!st.rerolls) st.rerolls = { attacker: 0, defender: 0 };
             st.rerolls.defender = 0;
             playMemberCry(next); // Host's device -- see the solo twin above
-            const message = `${getBattleMemberDisplay(next).name || 'The next Pok\u00e9mon'} was sent out!`;
+            const message = npcSentOutMessage(next, 'The next Pok\u00e9mon');
             showBattleArenaNotice(message);
             if (lobbyState.connections) lobbyState.connections.forEach(({ conn }) => { if (conn.open) conn.send({ type: 'battle-notice', reason: message }); });
         }
 
+        function npcSentOutMessage(next, fallback) { // "[Gym Leader / Rival] sent out [Pok\u00e9mon]!" (a plain Trainer is just "The Trainer")
+            const t = next && next.gymLeaderId ? GYM_LEADERS_BY_ID[next.gymLeaderId] : null;
+            return `${(t && t.name) || 'The Trainer'} sent out ${(next && getBattleMemberDisplay(next).name) || fallback}!`;
+        }
         function hostAdvanceTrainerIfFainted(st) {
             const entry = st.attacker;
             if (!entry || entry.ownerId || !entry.trainer || !entry.member || !entry.member.fainted) return;
@@ -8021,7 +8025,7 @@
             st.rerolls.attacker = 0;
             playMemberCry(next); // Host's device -- see the solo twin above
             setTimeout(() => requestSpawnNature('trainer'), 0); // the next one in the line-up gets its Nature as it is sent out
-            const message = `The Trainer sent out ${getBattleMemberDisplay(next).name || 'its next Pok\u00e9mon'}!`;
+            const message = npcSentOutMessage(next, 'its next Pok\u00e9mon');
             showBattleArenaNotice(message);
             if (lobbyState.connections) lobbyState.connections.forEach(({ conn }) => { if (conn.open) conn.send({ type: 'battle-notice', reason: message }); });
         }
@@ -16641,7 +16645,7 @@
             battleTrainerPokemon = next;
             battleRerollsUsed.attacker = 0;
             playMemberCry(next);
-            showBattleArenaNotice(`The Trainer sent out ${getBattleMemberDisplay(next).name || 'its next Pok\u00e9mon'}!`);
+            showBattleArenaNotice(npcSentOutMessage(next, 'its next Pok\u00e9mon'));
             setTimeout(() => requestSpawnNature('trainer'), 0); // the next one in the line-up gets its Nature as it is sent out
             return true;
         }
@@ -17127,7 +17131,7 @@
             if (g.applied[slot].some(e => e.id === 'field_clear')) { // Field Clear: both Field Move slots are emptied (any Effect Die roll the Move needed has already been made)
                 const clearedFields = ['attacker', 'defender'].filter(s => battleZones[s] && battleZones[s].fieldEffect);
                 clearedFields.forEach(s => requestBattleFieldEffect(s, null));
-                if (clearedFields.length) showGameToast('Field Clear: the Field Move Effect card' + (clearedFields.length > 1 ? 's were' : ' was') + ' removed.'); // (nothing to say when no card was in play)
+                if (clearedFields.length) showBattleArenaNotice('Field Clear: the Field Move Effect card' + (clearedFields.length > 1 ? 's were' : ' was') + ' removed.', slot); // (nothing to say when no card was in play)
             }
         }
         function guidedClearMove(slot) { // the chosen Move is gone: nothing is selected for that side
@@ -17261,7 +17265,7 @@
             const next = pool[Math.floor(Math.random() * pool.length)];
             ensureMemberUid(next);
             resetParalyzedSide(next);
-            const message = `The Trainer sent out ${getBattleMemberDisplay(next).name || 'another Pok\u00e9mon'}!`;
+            const message = npcSentOutMessage(next, 'another Pok\u00e9mon');
             if (lobbyState.role === 'host') {
                 const st = hostBattleArenaState, old = st.attacker && st.attacker.member;
                 st.trainerQueue = st.trainerQueue.filter(m => m !== next);
@@ -17598,7 +17602,7 @@
                 } else if (r.step === 'send') {
                     title = 'Send In a Pok\u00e9mon';
                     const lm = getBattleSlotMember(r.loser);
-                    text = `${guidedSideLabel(r.loser)} needs a new Pok\u00e9mon.`;
+                    text = `Send in a new Pok\u00e9mon to replace ${guidedMonName(r.loser)}.`;
                     if (guidedIControl(r.loser) && guidedSlotKind(r.loser) === 'player') {
                         if (lm && !lm.fainted) buttons += guidedBtn('faint', r.loser, `Mark ${(getBattleMemberDisplay(lm).name || 'Pok\u00e9mon')} Fainted`);
                         else buttons += guidedBtn('pickswap', r.loser, 'Send In a Pok\u00e9mon');
@@ -28659,12 +28663,12 @@
             if (fpBtn) { // Field Move effect: the card goes into the chosen slot
                 closeFrontierOverlay();
                 const cid = fpBtn.dataset.cardId;
-                if (cid && CARDS_BY_ID[cid] && !battleFieldBlocked()) { requestBattleFieldEffect(fpBtn.dataset.slot, cid); showGameToast(CARDS_BY_ID[cid].name + ' is now in play on the ' + (fpBtn.dataset.slot === 'attacker' ? 'Attacker' : 'Defender') + '\u2019s side.'); }
+                if (cid && CARDS_BY_ID[cid] && !battleFieldBlocked()) { requestBattleFieldEffect(fpBtn.dataset.slot, cid); showBattleArenaNotice(CARDS_BY_ID[cid].name + ' is now in play on the ' + (fpBtn.dataset.slot === 'attacker' ? 'Attacker' : 'Defender') + '\u2019s side.', fpBtn.dataset.slot); }
                 guidedOp('fielddone', fpBtn.dataset.by);
                 return;
             }
             const wrBtn = e.target.closest('.game-weatherrock-btn');
-            if (wrBtn) { closeFrontierOverlay(); if (wrBtn.dataset.cardId && !battleFieldBlocked()) { requestBattleFieldEffect(wrBtn.dataset.slot, wrBtn.dataset.cardId); showGameToast((CARDS_BY_ID[wrBtn.dataset.cardId] || {}).name + ' is now in play.'); } return; }
+            if (wrBtn) { closeFrontierOverlay(); if (wrBtn.dataset.cardId && !battleFieldBlocked()) { requestBattleFieldEffect(wrBtn.dataset.slot, wrBtn.dataset.cardId); showBattleArenaNotice((CARDS_BY_ID[wrBtn.dataset.cardId] || {}).name + ' is now in play.', wrBtn.dataset.slot); } return; }
             const esBtn = e.target.closest('.game-expshare-btn');
             if (esBtn) { expShareAdd(esBtn.dataset.uid); return; }
             const herbaBtn = e.target.closest('.game-herba-btn');
