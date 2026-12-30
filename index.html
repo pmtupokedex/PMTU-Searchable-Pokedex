@@ -108,6 +108,7 @@
                 <button id="filter-search-btn" class="filter-btn" disabled>Search</button>
                 <button id="reset-filters-btn" class="filter-btn">Clear All Filters</button>
             </div>
+            <button id="pool-filter-btn" class="filter-btn" type="button" style="display: none;">Show Only Pok\u00e9mon in Storage Pool</button>
             <div id="how-to-use-section">
                 <p>You can search for Pokémon that fit specific criteria by typing in various terms, or "tags," that may be associated with the Pokémon you're looking for. There are several broad tag categories that apply to many Pokémon (such as "red" for any red Pokémon token, or "water" for any Water-Type Pokémon), and these categories will have a corresponding button in one of the sections below. There are some tags that apply to only a few or even a single Pokémon. Any tag can be typed into the search bar, even if there's already a button for it. You can find examples of the tags you can use below.</p>
 
@@ -3041,7 +3042,20 @@
             return tags.includes(filterTag);
         }
 
+        let storagePoolOnly = false; // search panel: show only the Pok\u00e9mon in this save's Pok\u00e9dex (token pool)
+        let storagePoolTags = null;
+        function refreshPoolFilterButton() {
+            const btn = document.getElementById('pool-filter-btn');
+            if (!btn) return;
+            const save = (typeof getActiveSaveData === 'function' && typeof activeSaveSlot !== 'undefined' && (activeSaveSlot !== null || activeGuestSaveId !== null)) ? getActiveSaveData() : null;
+            storagePoolTags = save ? savePokedexTags(save) : null;
+            if (!storagePoolTags) storagePoolOnly = false;
+            btn.style.display = storagePoolTags ? '' : 'none';
+            btn.textContent = storagePoolOnly ? 'Show All Pok\u00e9mon' : 'Show Only Pok\u00e9mon in Storage Pool';
+            btn.classList.toggle('include', storagePoolOnly);
+        }
         function filterGallery() {
+            refreshPoolFilterButton();
             const cards = document.querySelectorAll('.image-card');
             cards.forEach(card => {
                 const tags = card.dataset.tags.toLowerCase().split(/\s+/);
@@ -3092,6 +3106,7 @@
 
                 const battleTrainerColorMismatch =
                     battleWildPickModeActive && !!battleTrainerPickColor && !tags.includes(battleTrainerPickColor);
+                const poolMismatch = storagePoolOnly && !!storagePoolTags && !storagePoolTags.some(t => tags.includes(t));
                 const contestTagMismatch =
                     battleWildPickModeActive && !!contestPickTag && !tags.includes(contestPickTag);
 
@@ -3099,7 +3114,7 @@
                     'show',
                     sectionsMatch && includeMatch && explicitOrMatch && explicitAndMatch &&
                         hideNoAbilityMatch && shinyFilterMatch &&
-                        !(excludeMatch || explicitAndExcludeMatch || teamAddForcedExcludeMatch || permanentPickForcedExcludeMatch || battleWildForcedExcludeMatch || battleTrainerColorMismatch || contestTagMismatch)
+                        !(excludeMatch || explicitAndExcludeMatch || teamAddForcedExcludeMatch || permanentPickForcedExcludeMatch || battleWildForcedExcludeMatch || battleTrainerColorMismatch || contestTagMismatch || poolMismatch)
                 );
             });
         }
@@ -3439,7 +3454,9 @@
             }, 500); // 400ms base * 1.25, slowed 25% to match body.panel-animating's transition duration
         }
 
+        document.getElementById('pool-filter-btn').addEventListener('click', () => { storagePoolOnly = !storagePoolOnly; filterGallery(); });
         function openFilterPanel() {
+            refreshPoolFilterButton();
             if (boardModeActive) exitBoardMode(); // the Search panel filters the gallery
             if (!panel.classList.contains('open')) {
                 promoteDrawerPanel(panel);
@@ -3834,6 +3851,151 @@
 
         let pendingUnsavedCommit = false;
 
+        // ---- Pok\u00e9dex (token pool) selection -------------------------------------------------
+        const POKEDEX_GEN_TAGS = ['gen1', 'gen2', 'gen3', 'gen4', 'gen5', 'gen6', 'gen7', 'gen8', 'gen9'];
+        const POKEDEX_REGIONS = [ // [region label, base tag, [[expansion tag, label], ...]]
+            ['Kanto', 'kanto', [['letsgokanto', "Let's Go! Kanto Pok\u00e9dex"], ['optkanto', 'Optional Kanto Pok\u00e9mon']], 'Original Kanto Pok\u00e9dex'],
+            ['Johto', 'johto', [['expjohto', 'Expanded Johto Pok\u00e9dex'], ['optjohto', 'Optional Johto Pok\u00e9mon']], 'Johto\u2019s \u201cNew Pok\u00e9dex\u201d'],
+            ['Hoenn', 'hoenn', [['exphoenn', 'Expanded Hoenn Pok\u00e9dex'], ['spechoenn', 'Special Hoenn Pok\u00e9mon']], 'Original Hoenn Pok\u00e9dex'],
+            ['Sinnoh', 'sinnoh', [['expsinnoh', 'Enhanced Sinnoh Pok\u00e9dex'], ['excsinnoh', 'Excluded Sinnoh Pok\u00e9mon'], ['optsinnoh', 'Optional Sinnoh Pok\u00e9mon']], 'Original Sinnoh Pok\u00e9dex'],
+            ['Unova', 'unova', [['expunova', 'Expanded Unova Pok\u00e9dex']], 'Original Unova Pok\u00e9dex'],
+            ['Kalos', 'kalos', [], 'Kalos Pok\u00e9dex'],
+            ['Alola', 'alola', [['expalola', 'Expanded Alola Pok\u00e9dex']], 'Original Alola Pok\u00e9dex'],
+            ['Galar', 'galar', [['isleofarmor', 'Isle of Armor Expansion'], ['crowntundra', 'Crown Tundra Expansion']], 'Galar Pok\u00e9dex'],
+            ['Paldea', 'paldea', [['kitakami', 'Kitakami Expansion'], ['blueberry', 'Blueberry Expansion']], 'Paldea Pok\u00e9dex'],
+            ['Hisui', 'hisui', [], 'Hisui Pok\u00e9dex'],
+            ['Lumiose City', 'lumiose', [['hyperspace', 'Hyperspace Expansion'], ['speclumiose', 'Special Lumiose City Pok\u00e9mon']], 'Lumiose City Pok\u00e9dex'],
+            ['Ransei', 'ransei', [], 'Ransei Pok\u00e9dex'],
+            ['Orange Islands', 'orangeislands', [['animepreview', 'Anime Preview Expansion']], 'Orange Islands Pok\u00e9dex'],
+        ];
+        function pokedexLabelFor(tag) {
+            if (/^gen\d$/.test(tag)) return 'Gen ' + tag.slice(3);
+            for (const [, base, extras, baseLabel] of POKEDEX_REGIONS) {
+                if (tag === base) return baseLabel;
+                const e = extras.find(x => x[0] === tag);
+                if (e) return e[1];
+            }
+            return tag;
+        }
+        function savePokedexTags(save) { // the tags whose Pok\u00e9mon make up this save's token pool (no choice made: the save's Region Pok\u00e9dex, as before)
+            if (!save) return null;
+            if (save.pokedex && Array.isArray(save.pokedex.tags) && save.pokedex.tags.length) return save.pokedex.tags.slice();
+            return save.region ? [String(save.region).toLowerCase()] : null;
+        }
+        function pokedexCount(tags) {
+            if (!tags || !tags.length) return 0;
+            return Object.values(POKEMON_BY_NAME).filter(p => { const t = p.tags || []; return tags.some(x => t.includes(x)) && !TEAM_ADD_FORCED_EXCLUDE_TAGS.some(f => t.includes(f)); }).length;
+        }
+        function pokedexSummaryText(sel) {
+            if (!sel || !sel.tags || !sel.tags.length) return 'Region\u2019s Pok\u00e9dex (default)';
+            const names = sel.tags.map(pokedexLabelFor).join(', ');
+            return `${names} \u2014 ${pokedexCount(sel.tags)} Pok\u00e9mon`;
+        }
+        let pokedexPickSlot = null, pokedexPick = { kind: null, tags: [] };
+        const pokedexNewSel = {}; // slot index -> { kind, tags } chosen on the Create form
+        function ensurePokedexFields() {
+            document.querySelectorAll('.game-save-new-form').forEach(form => {
+                if (form.querySelector('.game-pokedex-field')) return;
+                const slot = form.dataset.slot;
+                const box = document.createElement('div');
+                box.className = 'game-save-field game-pokedex-field';
+                box.innerHTML = `<div class="game-pokedex-title">Pok\u00e9dex</div>
+                    <div class="game-pokedex-help">Choose which Pok\u00e9mon will be used in this game by selecting a Regional Pok\u00e9dex or specific Generations of Pok\u00e9mon to use.</div>
+                    <div class="game-pokedex-row"><button type="button" class="filter-btn game-pokedex-select-btn" data-slot="${slot}">Select Pok\u00e9dex</button><div class="game-pokedex-result"></div></div>`;
+                const actions = form.querySelector('.game-save-slot-actions');
+                form.insertBefore(box, actions);
+                refreshPokedexField(slot);
+            });
+        }
+        function refreshPokedexField(slot) {
+            const form = document.querySelector(`.game-save-new-form[data-slot="${slot}"]`);
+            const out = form && form.querySelector('.game-pokedex-result');
+            if (out) out.textContent = pokedexSummaryText(pokedexNewSel[slot]);
+        }
+        function buildPokedexOverlay() {
+            let ov = document.getElementById('game-pokedex-overlay');
+            if (ov) return ov;
+            ov = document.createElement('div');
+            ov.id = 'game-pokedex-overlay';
+            ov.className = 'game-pokedex-overlay';
+            ov.style.display = 'none';
+            ov.innerHTML = `<div class="game-pokedex-overlay-box" role="dialog" aria-label="Select Pok\u00e9dex">
+                <div class="game-pokedex-overlay-title">Select Pok\u00e9dex</div>
+                <div class="game-pokedex-overlay-scroll">
+                    <div class="game-pokedex-section-title">Generations</div>
+                    <div class="game-pokedex-gens">${POKEDEX_GEN_TAGS.map(t => `<button type="button" class="filter-btn" data-pd-tag="${t}" data-pd-kind="gen">Gen ${t.slice(3)}</button>`).join('')}</div>
+                    <div class="game-pokedex-section-title">Regional Pok\u00e9dex</div>
+                    ${POKEDEX_REGIONS.map(([label, base, extras, baseLabel]) => `<div class="game-pokedex-region"><div class="game-pokedex-region-name">${label}</div>
+                        <button type="button" class="filter-btn" data-pd-tag="${base}" data-pd-kind="region" data-pd-base="1">${baseLabel}</button>
+                        ${extras.map(([t, l]) => `<button type="button" class="filter-btn" data-pd-tag="${t}" data-pd-kind="region" data-pd-extra="${base}">${l}</button>`).join('')}</div>`).join('')}
+                </div>
+                <div class="game-pokedex-overlay-count"></div>
+                <div class="game-pokedex-overlay-actions">
+                    <button type="button" class="filter-btn" id="game-pokedex-done">Done</button>
+                    <button type="button" class="filter-btn" id="game-pokedex-clear">Clear</button>
+                    <button type="button" class="filter-btn exclude" id="game-pokedex-cancel">Cancel</button>
+                </div></div>`;
+            document.body.appendChild(ov);
+            ov.addEventListener('click', (e) => {
+                if (e.target === ov) { closePokedexOverlay(false); return; }
+                if (e.target.closest('#game-pokedex-done')) { closePokedexOverlay(true); return; }
+                if (e.target.closest('#game-pokedex-cancel')) { closePokedexOverlay(false); return; }
+                if (e.target.closest('#game-pokedex-clear')) { pokedexPick = { kind: null, tags: [] }; renderPokedexOverlay(); return; }
+                const b = e.target.closest('[data-pd-tag]');
+                if (!b) return;
+                const tag = b.dataset.pdTag, kind = b.dataset.pdKind;
+                if (kind === 'gen') { // Generations stack with each other, but replace any Regional Pok\u00e9dex
+                    if (pokedexPick.kind !== 'gen') pokedexPick = { kind: 'gen', tags: [] };
+                    const i = pokedexPick.tags.indexOf(tag);
+                    if (i >= 0) pokedexPick.tags.splice(i, 1); else pokedexPick.tags.push(tag);
+                    if (!pokedexPick.tags.length) pokedexPick.kind = null;
+                } else if (b.dataset.pdBase) { // one Regional Pok\u00e9dex at a time (it replaces Generations and any other region)
+                    if (pokedexPick.kind === 'region' && pokedexPick.tags[0] === tag) pokedexPick = { kind: null, tags: [] };
+                    else pokedexPick = { kind: 'region', tags: [tag] };
+                } else { // an expansion of the selected region
+                    if (pokedexPick.kind !== 'region' || pokedexPick.tags[0] !== b.dataset.pdExtra) return;
+                    const i = pokedexPick.tags.indexOf(tag);
+                    if (i >= 0) pokedexPick.tags.splice(i, 1); else pokedexPick.tags.push(tag);
+                }
+                renderPokedexOverlay();
+            });
+            return ov;
+        }
+        function renderPokedexOverlay() {
+            const ov = document.getElementById('game-pokedex-overlay');
+            if (!ov) return;
+            ov.querySelectorAll('[data-pd-tag]').forEach(b => {
+                const tag = b.dataset.pdTag, on = pokedexPick.tags.includes(tag);
+                b.classList.toggle('include', on);
+                if (b.dataset.pdExtra) b.disabled = !(pokedexPick.kind === 'region' && pokedexPick.tags[0] === b.dataset.pdExtra);
+            });
+            const c = ov.querySelector('.game-pokedex-overlay-count');
+            c.textContent = pokedexPick.tags.length ? `${pokedexCount(pokedexPick.tags)} Pok\u00e9mon in the pool` : 'Nothing selected: the Region\u2019s own Pok\u00e9dex is used.';
+        }
+        function openPokedexOverlay(slot) {
+            pokedexPickSlot = slot;
+            const cur = pokedexNewSel[slot];
+            pokedexPick = cur ? { kind: cur.kind, tags: cur.tags.slice() } : { kind: null, tags: [] };
+            const ov = buildPokedexOverlay();
+            renderPokedexOverlay();
+            ov.style.display = 'flex';
+        }
+        function closePokedexOverlay(apply) {
+            const ov = document.getElementById('game-pokedex-overlay');
+            if (ov) ov.style.display = 'none';
+            if (apply && pokedexPickSlot !== null) {
+                pokedexNewSel[pokedexPickSlot] = pokedexPick.tags.length ? { kind: pokedexPick.kind, tags: pokedexPick.tags.slice() } : null;
+                refreshPokedexField(pokedexPickSlot);
+            }
+            pokedexPickSlot = null;
+        }
+        document.addEventListener('click', (e) => {
+            const b = e.target.closest('.game-pokedex-select-btn');
+            if (b) openPokedexOverlay(b.dataset.slot);
+        });
+        document.addEventListener('DOMContentLoaded', ensurePokedexFields);
+        if (document.readyState !== 'loading') ensurePokedexFields();
+
         function createSave(slotIndex, options) {
             const now = new Date().toISOString();
             const pm = playModeRules(options);
@@ -3844,6 +4006,7 @@
                 lastPlayed: now,
                 hostSaveId: generateHostSaveId(),
                 region: options.region, // one of the ids populateGameRegionOptions() pulled from music-tracks.json
+                pokedex: options.pokedex || null, // { kind: 'gen' | 'region', tags: [...] } -- which Pok\u00e9mon make up the token pool (null: the Region's own Pok\u00e9dex)
                 gameLength: options.gameLength, // 'short' | 'medium' | 'long' -- see GAME_LENGTH_STAGE_THRESHOLDS
                 typeEffectivenessRule: options.typeEffectivenessRule, // for the future Type Matchup tool
                 hpRule: options.hpRule, // for the future Team Tracker
@@ -24912,7 +25075,7 @@
         const HOST_TRANSFER_GRACE_MS = 45000;
         const HOST_TRANSFER_OFFER_TIMEOUT_MS = 60000;
         const HOST_TRANSFER_NON_PLAYER_KEYS = new Set([
-            'name', 'createdAt', 'lastPlayed', 'hostSaveId', 'region', 'gameLength',
+            'name', 'createdAt', 'lastPlayed', 'hostSaveId', 'region', 'pokedex', 'gameLength',
             'typeEffectivenessRule', 'hpRule', 'pokeCoinsEnabled', 'naturesEnabled',
             'playMode', 'virtualDecksEnabled', 'tieredTMDecksEnabled', 'trainerCardsEnabled',
             'regionMapEnabled', 'regionMapStyle', 'stage', 'decks', 'guestHands',
@@ -24921,7 +25084,7 @@
             'playerName', 'playerColor', 'hostNameCache',
             'arenaCards',
         ]);
-        const HOST_TRANSFER_RULE_KEYS = ['region', 'gameLength', 'typeEffectivenessRule', 'hpRule', 'pokeCoinsEnabled', 'naturesEnabled', 'playMode', 'virtualDecksEnabled', 'tieredTMDecksEnabled', 'trainerCardsEnabled', 'regionMapEnabled', 'regionMapStyle'];
+        const HOST_TRANSFER_RULE_KEYS = ['region', 'pokedex', 'gameLength', 'typeEffectivenessRule', 'hpRule', 'pokeCoinsEnabled', 'naturesEnabled', 'playMode', 'virtualDecksEnabled', 'tieredTMDecksEnabled', 'trainerCardsEnabled', 'regionMapEnabled', 'regionMapStyle'];
         let hostTransferGraceUntil = 0;       // both roles: window in which "room not found" means "not yet"
         let forcedHostRoomCode = null;        // takeover: reuse the old room code
         let pendingHostTransferTargetPeerId = null; // host side
@@ -25822,7 +25985,7 @@
                 const body = document.getElementById('game-board-mount');
                 body.innerHTML = '';
                 const players = boardPlayers();
-                const mountOpts = { mode: guest ? 'guest' : 'host', playerId: guest ? myId : (hostPlays ? 'host' : undefined), players, noSample: true, send: boardSend, getPools: guest ? undefined : (cols) => boardPoolsFor(cols, cfg.region), onLanding: boardOnLanding, canMove: boardCanMove, onMoveLocked: showGameToast, onAction: boardOnAction, onPlace: boardOnPlace, onTravel: boardOnTravel, onView: boardOnView, checkpointImages: BOARD_CHECKPOINT_IMAGES, onDraw: boardUpdateStayButton, onWalk: boardWalkCount, onDragState: boardDragState, gateCheck: boardGateCheck, spawnBypass: boardSpawnBypass, onBlocked: boardGateBlocked, tokenImage: boardTokenImages, tokenArt: boardTokenArt, showMarkers: BOARD_SHOW_MARKERS };
+                const mountOpts = { mode: guest ? 'guest' : 'host', playerId: guest ? myId : (hostPlays ? 'host' : undefined), players, noSample: true, send: boardSend, getPools: guest ? undefined : (cols) => boardPoolsFor(cols, cfg.region, savePokedexTags(getActiveSaveData())), onLanding: boardOnLanding, canMove: boardCanMove, onMoveLocked: showGameToast, onAction: boardOnAction, onPlace: boardOnPlace, onTravel: boardOnTravel, onView: boardOnView, checkpointImages: BOARD_CHECKPOINT_IMAGES, onDraw: boardUpdateStayButton, onWalk: boardWalkCount, onDragState: boardDragState, gateCheck: boardGateCheck, spawnBypass: boardSpawnBypass, onBlocked: boardGateBlocked, tokenImage: boardTokenImages, tokenArt: boardTokenArt, showMarkers: BOARD_SHOW_MARKERS };
                 if (displayOnly) {
                     Object.assign(mountOpts, { displayOnly: true, showMarkers: false, players: [] });
                     ['onLanding', 'canMove', 'onMoveLocked', 'onAction', 'onPlace', 'onTravel', 'onDraw', 'onWalk', 'onDragState', 'gateCheck', 'spawnBypass', 'onBlocked',
@@ -27012,14 +27175,15 @@
         }
         document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') boardSaveNow(true); });
         if (window.addEventListener) window.addEventListener('pagehide', () => boardSaveNow(true));
-        function boardPoolsFor(cols, region) {
+        function boardPoolsFor(cols, region, poolTags) {
+            const wantTags = (poolTags && poolTags.length) ? poolTags : [region];
             const colorTag = { pink: 'pink', green: 'green', blue: 'blue', yellow: 'yellow', red: 'red' };
             const pools = {};
             cols.forEach(c => { pools[c] = []; });
             boardPoolAudit = [];
             Object.values(POKEMON_BY_NAME).forEach(p => {
                 const tags = p.tags || [];
-                if (!tags.includes(region)) return;
+                if (!wantTags.some(t => tags.includes(t))) return;
                 if (TEAM_ADD_FORCED_EXCLUDE_TAGS.some(f => tags.includes(f))) return;
                 const hits = Object.keys(colorTag).filter(c => tags.includes(colorTag[c]));
                 let color = null;
@@ -31340,7 +31504,9 @@
                     playMode: slotEl.querySelector('.game-new-play-mode-select').value,
                     tieredTMDecksEnabled: slotEl.querySelector('.game-new-tiered-tm-decks-enabled-select').value === 'yes',
                     trainerCardsEnabled: slotEl.querySelector('.game-new-trainer-cards-enabled-select').value === 'yes',
+                    pokedex: pokedexNewSel[confirmBtn.dataset.slot] || null,
                 });
+                pokedexNewSel[confirmBtn.dataset.slot] = null; refreshPokedexField(confirmBtn.dataset.slot);
                 nameInput.value = '';
                 return;
             }
