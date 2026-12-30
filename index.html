@@ -3887,10 +3887,12 @@
             return Object.values(POKEMON_BY_NAME).filter(p => { const t = p.tags || []; return tags.some(x => t.includes(x)) && !TEAM_ADD_FORCED_EXCLUDE_TAGS.some(f => t.includes(f)); }).length;
         }
         function pokedexSummaryText(sel) {
-            if (!sel || !sel.tags || !sel.tags.length) return 'Region\u2019s Pok\u00e9dex (default)';
+            if (!sel || !sel.tags || !sel.tags.length) return `All Generations \u2014 ${pokedexCount(POKEDEX_GEN_TAGS)} Pok\u00e9mon`;
             const names = sel.tags.map(pokedexLabelFor).join(', ');
             return `${names} \u2014 ${pokedexCount(sel.tags)} Pok\u00e9mon`;
         }
+        const POKEDEX_MIN_POOL = 150;
+        let pokedexWarned = false;
         let pokedexPickSlot = null, pokedexPick = { kind: null, tags: [] };
         const pokedexNewSel = {}; // slot index -> { kind, tags } chosen on the Create form
         function ensurePokedexFields() {
@@ -3898,7 +3900,7 @@
                 if (form.querySelector('.game-pokedex-field')) return;
                 const slot = form.dataset.slot;
                 const box = document.createElement('div');
-                box.className = 'game-save-field game-pokedex-field';
+                box.className = 'game-save-field game-save-field-wide game-pokedex-field';
                 box.innerHTML = `<div class="game-pokedex-title">Pok\u00e9dex</div>
                     <div class="game-pokedex-help">Choose which Pok\u00e9mon will be used in this game by selecting a Regional Pok\u00e9dex or specific Generations of Pok\u00e9mon to use.</div>
                     <div class="game-pokedex-row"><button type="button" class="filter-btn game-pokedex-select-btn" data-slot="${slot}">Select Pok\u00e9dex</button><div class="game-pokedex-result"></div></div>`;
@@ -3917,10 +3919,8 @@
             if (ov) return ov;
             ov = document.createElement('div');
             ov.id = 'game-pokedex-overlay';
-            ov.className = 'game-pokedex-overlay';
-            ov.style.display = 'none';
-            ov.innerHTML = `<div class="game-pokedex-overlay-box" role="dialog" aria-label="Select Pok\u00e9dex">
-                <div class="game-pokedex-overlay-title">Select Pok\u00e9dex</div>
+            ov.innerHTML = `<div class="game-confirm-card game-battle-picker-card" role="dialog" aria-label="Select Pok\u00e9dex">
+                <p class="game-confirm-title">Select Pok\u00e9dex</p>
                 <div class="game-pokedex-overlay-scroll">
                     <div class="game-pokedex-section-title">Generations</div>
                     <div class="game-pokedex-gens">${POKEDEX_GEN_TAGS.map(t => `<button type="button" class="filter-btn" data-pd-tag="${t}" data-pd-kind="gen">Gen ${t.slice(3)}</button>`).join('')}</div>
@@ -3930,15 +3930,27 @@
                         ${extras.map(([t, l]) => `<button type="button" class="filter-btn" data-pd-tag="${t}" data-pd-kind="region" data-pd-extra="${base}">${l}</button>`).join('')}</div>`).join('')}
                 </div>
                 <div class="game-pokedex-overlay-count"></div>
-                <div class="game-pokedex-overlay-actions">
+                <div class="game-pokedex-overlay-warning"></div>
+                <div class="game-save-slot-actions">
                     <button type="button" class="filter-btn" id="game-pokedex-done">Done</button>
                     <button type="button" class="filter-btn" id="game-pokedex-clear">Clear</button>
                     <button type="button" class="filter-btn exclude" id="game-pokedex-cancel">Cancel</button>
                 </div></div>`;
-            document.body.appendChild(ov);
+            const host = document.getElementById('game-battle-gym-leader-picker-overlay');
+            (host && host.parentNode ? host.parentNode : document.body).insertBefore(ov, host || null);
             ov.addEventListener('click', (e) => {
                 if (e.target === ov) { closePokedexOverlay(false); return; }
-                if (e.target.closest('#game-pokedex-done')) { closePokedexOverlay(true); return; }
+                if (e.target.closest('#game-pokedex-done')) {
+                    const n = pokedexPick.tags.length ? pokedexCount(pokedexPick.tags) : pokedexCount(POKEDEX_GEN_TAGS);
+                    if (n < POKEDEX_MIN_POOL && !pokedexWarned) { // fewer than 150: warn once, a second press goes ahead
+                        pokedexWarned = true;
+                        const w = ov.querySelector('.game-pokedex-overlay-warning');
+                        w.textContent = `Only ${n} Pok\u00e9mon are in this pool. Fewer than ${POKEDEX_MIN_POOL} is not an optimal game experience. Press Done again to use it anyway.`;
+                        w.classList.add('visible');
+                        return;
+                    }
+                    closePokedexOverlay(true); return;
+                }
                 if (e.target.closest('#game-pokedex-cancel')) { closePokedexOverlay(false); return; }
                 if (e.target.closest('#game-pokedex-clear')) { pokedexPick = { kind: null, tags: [] }; renderPokedexOverlay(); return; }
                 const b = e.target.closest('[data-pd-tag]');
@@ -3969,8 +3981,10 @@
                 b.classList.toggle('include', on);
                 if (b.dataset.pdExtra) b.disabled = !(pokedexPick.kind === 'region' && pokedexPick.tags[0] === b.dataset.pdExtra);
             });
+            pokedexWarned = false;
+            const w = ov.querySelector('.game-pokedex-overlay-warning'); if (w) w.classList.remove('visible');
             const c = ov.querySelector('.game-pokedex-overlay-count');
-            c.textContent = pokedexPick.tags.length ? `${pokedexCount(pokedexPick.tags)} Pok\u00e9mon in the pool` : 'Nothing selected: the Region\u2019s own Pok\u00e9dex is used.';
+            c.textContent = pokedexPick.tags.length ? `${pokedexCount(pokedexPick.tags)} Pok\u00e9mon in the pool` : `Nothing selected: all Generations are used (${pokedexCount(POKEDEX_GEN_TAGS)} Pok\u00e9mon).`;
         }
         function openPokedexOverlay(slot) {
             pokedexPickSlot = slot;
@@ -3978,11 +3992,11 @@
             pokedexPick = cur ? { kind: cur.kind, tags: cur.tags.slice() } : { kind: null, tags: [] };
             const ov = buildPokedexOverlay();
             renderPokedexOverlay();
-            ov.style.display = 'flex';
+            ov.classList.add('visible');
         }
         function closePokedexOverlay(apply) {
             const ov = document.getElementById('game-pokedex-overlay');
-            if (ov) ov.style.display = 'none';
+            if (ov) ov.classList.remove('visible');
             if (apply && pokedexPickSlot !== null) {
                 pokedexNewSel[pokedexPickSlot] = pokedexPick.tags.length ? { kind: pokedexPick.kind, tags: pokedexPick.tags.slice() } : null;
                 refreshPokedexField(pokedexPickSlot);
@@ -4006,7 +4020,7 @@
                 lastPlayed: now,
                 hostSaveId: generateHostSaveId(),
                 region: options.region, // one of the ids populateGameRegionOptions() pulled from music-tracks.json
-                pokedex: options.pokedex || null, // { kind: 'gen' | 'region', tags: [...] } -- which Pok\u00e9mon make up the token pool (null: the Region's own Pok\u00e9dex)
+                pokedex: options.pokedex || { kind: 'gen', tags: POKEDEX_GEN_TAGS.slice() }, // { kind: 'gen' | 'region', tags: [...] } -- which Pok\u00e9mon make up the token pool (no choice made: every Generation)
                 gameLength: options.gameLength, // 'short' | 'medium' | 'long' -- see GAME_LENGTH_STAGE_THRESHOLDS
                 typeEffectivenessRule: options.typeEffectivenessRule, // for the future Type Matchup tool
                 hpRule: options.hpRule, // for the future Team Tracker
