@@ -792,6 +792,7 @@
                 <div class="game-decks-list game-extra-decks-list" id="game-extra-decks-list" style="display: none;"></div>
 
                 <div class="game-section-header" id="game-hand-header">Your Hand</div>
+                <div class="game-team-release-banner game-decks-notice-banner game-hand-notice-banner" id="game-hand-notice-banner"></div>
                 <div class="game-hand-stack" id="game-hand-stack"></div>
 
                 <div class="game-section-header" id="game-other-hands-header" style="display: none;">Other Players</div>
@@ -9215,6 +9216,16 @@
         let pendingAttachReplaceIndex = null;
 
         let decksNoticeTimer = null;
+        let handNoticeTimer = null;
+        function showHandNotice(message, stay) { // right under the Your Hand header, where a forced discard is happening
+            const el = document.getElementById('game-hand-notice-banner');
+            if (!el) { showDecksNotice(message); return; }
+            clearTimeout(handNoticeTimer);
+            el.textContent = message;
+            el.classList.add('visible');
+            if (!stay) handNoticeTimer = setTimeout(() => el.classList.remove('visible'), 4000);
+        }
+        function hideHandNotice() { const el = document.getElementById('game-hand-notice-banner'); if (el) el.classList.remove('visible'); clearTimeout(handNoticeTimer); }
         function showDecksNotice(message) {
             const el = document.getElementById('game-decks-notice-banner');
             if (!el) return;
@@ -13728,13 +13739,13 @@
                 const hand = getLocalHandArray();
                 if (hand.length <= discard) {
                     hand.slice().forEach(id => { const c = CARDS_BY_ID[id]; if (c) requestDiscardCard(getEffectiveCardDeck(c) || c.cardDeck, id); });
-                    showDecksNotice(`${card.name}: discarded your hand.`);
+                    showHandNotice(`${card.name}: discarded your hand.`);
                     return;
                 }
                 contestDiscardLabel = card.name;
                 contestDiscardLeft = discard;
                 boardShowHand();
-                showDecksNotice(`${card.name}: choose ${discard} card${discard === 1 ? '' : 's'} from your hand to discard.`);
+                showHandNotice(`${card.name}: choose ${discard} card${discard === 1 ? '' : 's'} from your hand to discard.`, true);
                 renderDecksScreen();
             };
             begin();
@@ -26058,7 +26069,7 @@
             contestDiscardLabel = 'Hand limit';
             contestDiscardLeft = over;
             boardShowHand();
-            showDecksNotice('Hand limit: you can only hold ' + HAND_LIMIT + ' cards at the end of your turn. Choose ' + over + ' card' + (over === 1 ? '' : 's') + ' from your hand to discard.');
+            showHandNotice('Hand limit: you can only hold ' + HAND_LIMIT + ' cards at the end of your turn. Choose ' + over + ' card' + (over === 1 ? '' : 's') + ' from your hand to discard.', true);
             turnsUpdateButton();
             if (typeof renderDecksScreen === 'function') renderDecksScreen();
             return true;
@@ -26457,14 +26468,14 @@
             if (hand.length <= need) {
                 hand.slice().forEach(id => { const c = CARDS_BY_ID[id]; if (c) requestDiscardCard(getEffectiveCardDeck(c) || c.cardDeck, id); });
                 boardShowHand();
-                showDecksNotice('Blacked out: discarded your hand.');
+                showHandNotice('Blacked out: discarded your hand.');
                 boardBlackoutEndTurn();
                 return;
             }
             contestDiscardLabel = 'Blacked out';
             contestDiscardLeft = need;
             boardShowHand();
-            showDecksNotice('Blacked out: choose ' + need + ' card' + (need === 1 ? '' : 's') + ' from your hand to discard (half, rounded up).');
+            showHandNotice('Blacked out: choose ' + need + ' card' + (need === 1 ? '' : 's') + ' from your hand to discard (half, rounded up).', true);
             boardSyncOwing(); // the Host holds the turn order until they have
             turnsUpdateButton();
             if (typeof renderDecksScreen === 'function') renderDecksScreen();
@@ -26499,7 +26510,7 @@
                     contestDiscardLeft = left;
                     boardBlackoutTurnNo = Number.isInteger(owed.turnNo) ? owed.turnNo : null;
                     showGameToast('You still owe your blackout discard.');
-                    showDecksNotice('Blacked out: choose ' + left + ' card' + (left === 1 ? '' : 's') + ' from your hand to discard (half, rounded up).');
+                    showHandNotice('Blacked out: choose ' + left + ' card' + (left === 1 ? '' : 's') + ' from your hand to discard (half, rounded up).', true);
                     try { boardShowHand(); } catch (e) { /* the screens aren't up yet: the notice and the End Turn hold still apply */ }
                     try { turnsUpdateButton(); } catch (e) { /* no turns yet */ }
                 }
@@ -27802,7 +27813,7 @@
                 contestDiscardLabel = 'Contest Hall';
                 contestDiscardLeft = 2; // the music plays on until both cards are chosen (see boardContestDiscard())
                 boardShowHand();
-                showDecksNotice('Contest Hall: choose 2 cards from your hand to discard.');
+                showHandNotice('Contest Hall: choose 2 cards from your hand to discard.', true);
                 return;
             }
             closeGamePanel();
@@ -27827,11 +27838,11 @@
             if (contestDiscardLeft > 0 && !getLocalHandArray().length) contestDiscardLeft = 0; // nothing left to discard
             boardSyncOwing(); // before a blackout's end-of-turn below, so the hold is already lifted
             const label = contestDiscardLabel;
-            if (contestDiscardLeft > 0) showDecksNotice(label + ': choose ' + (contestDiscardLeft === 1 ? '1 more card' : contestDiscardLeft + ' more cards') + ' to discard.');
-            else if (label === 'Contest Hall') { showDecksNotice('Contest Hall: penalty paid.'); contestEnd(); }
-            else if (label === 'Blacked out') { showDecksNotice('Blacked out: cards discarded.'); boardBlackoutEndTurn(); }
-            else if (label === 'Hand limit') { showDecksNotice('Hand limit: cards discarded. Your turn ends.'); turnsEndNow(true); }
-            else showDecksNotice(label + ': cards discarded.');
+            if (contestDiscardLeft > 0) (m => showHandNotice(m, true))(label + ': choose ' + (contestDiscardLeft === 1 ? '1 more card' : contestDiscardLeft + ' more cards') + ' to discard.');
+            else if (label === 'Contest Hall') { showHandNotice('Contest Hall: penalty paid.'); contestEnd(); }
+            else if (label === 'Blacked out') { showHandNotice('Blacked out: cards discarded.'); boardBlackoutEndTurn(); }
+            else if (label === 'Hand limit') { hideHandNotice(); showDecksNotice('Hand limit: cards discarded. Your turn ends.'); turnsEndNow(true); }
+            else showHandNotice(label + ': cards discarded.');
             turnsUpdateButton();
             if (typeof renderDecksScreen === 'function') setTimeout(renderDecksScreen, 450);
         }
@@ -28395,7 +28406,7 @@
                     openGamePanel(); // the board is a main view now, not inside the panel
                     safariPickActive = true;
                     setGameScreen('decks');
-                    showDecksNotice('Safari Zone: choose an Item card from your hand to discard.');
+                    showHandNotice('Safari Zone: choose an Item card from your hand to discard.');
                 } else if (boardCtrl) {
                     boardCtrl.showAction({ text: 'Safari Zone \u2014 discard an Item card to enter. What did you discard?', buttons: [{ id: 'safari-ball', label: 'A Safari Ball' }, { id: 'safari-item', label: 'Another Item card' }, { id: 'skip', label: 'Not entering' }], info });
                 }
