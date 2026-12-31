@@ -40,7 +40,7 @@
    setKeepScale(on) -- on: when the frame is resized (e.g. a docked side panel opens) the map keeps the same on-screen scale and just
                shows more/less of itself, and the map is never allowed to get shorter than the frame; off (default): refit as before.
    setView('tv') makes a host display read-only with face-down Pokémon hidden.
-   Host only: radioOffer(playerId) / radioKeep(playerId,name) [Radio: PKMN March: after a face-down Pokémon on the player's space was just revealed (landing info kind 'encounter' with justRevealed:true), offer() draws up to two more tokens of its colour and returns {original,drawn}; keep() makes the chosen one the space's Pokémon, returns the rest to the pool and fires the 'encounter' landing again with it], poolList(color) / takeFromPool(color,name) / settlePoolToken(name,'caught'|'returned') [Safari Zone: pick a token out
+   Host only: radioOffer(playerId) / radioKeep(playerId,name) [Radio: PKMN March: after a face-down Pokémon on the player's space was just revealed (landing info kind 'encounter' with justRevealed:true), offer() draws up to two more tokens of its colour and returns {original,drawn}; keep() makes the chosen one the space's Pokémon, returns the rest to the pool and fires the 'encounter' landing again with it], poolList(color) / takeFromPool(color,name) / setSpaceForm(spaceId,rep,formName) [form-change groups: the pool holds one token per group; the app tells the board which form a revealed Pokémon was rolled as, so it is drawn and remembered that way; landing info carries it back as info.form; dropped whenever the space's token changes], settlePoolToken(name,'caught'|'returned') [Safari Zone: pick a token out
    of a pool, then keep it (caught) or put it back], where(playerId) [the id of the space a player's marker is on, or null -- the Host uses it to check two players really share a space], drawLegendary() [Roaming Legend: a random Legendary token from the orange pool, or off a random orange space when the pool is empty; settle it like drawFromPool()], drawFromPool(color) [Battle Frontier: take a RANDOM token out of a pool, returns its name or null; give it back with settlePoolToken(name,'returned')], movePlayer(playerId, spaceIdOrLabel|'@home') [moves a marker without a landing prompt ('@home' = their Current Home); returns the space's label, or '' if it could not], setCaught(names) [every caught form on any team], exportState() / restoreState(s) [the full state,
    for the host backup], adoptPlayer(oldId,newId) [a guest rejoined under a new connection id]
    spaceColor(spaceId) -> the space's color name, or null.
@@ -189,11 +189,11 @@ function restorePlayers(){if(!restoreQ)return;const left=[],taken=new Set(placed
 function restoreSnapshot(str,oldPlayers){if(mode!=='host'||!str)return false;placed=new Set();let s;try{s=JSON.parse(str)}catch(e){return false}
  if(!s||!s.spaces||!s.pos)return false;const used=new Set();
  for(const id in s.spaces){const r=s.spaces[id],o=st[id];if(!o)continue;
-  o.revealed=!!r.revealed;o.empty=!!r.empty;o.boss=!!r.boss;if(!o.boss&&get(id).spawn)o.cleared=true;
+  o.revealed=!!r.revealed;o.empty=!!r.empty;o.boss=!!r.boss;delete o.form;if(!o.boss&&get(id).spawn)o.cleared=true;
   if(o.empty)o.token=null;
   else if(r.revealed&&r.token){o.token=r.token;used.add(r.token);let hc=null;for(const c in NAMES)if(NAMES[c].includes(r.token)){hc=c;break}o.home=hc||get(id).color;o.dup=!hc}}
  for(const c in pools)pools[c]=pools[c].filter(n=>!used.has(n));
- for(const id in st){const o=st[id];if(o.revealed||o.empty||!used.has(o.token))continue;const n=(pools[get(id).color]||[]).pop();if(n)o.token=n;else{o.token=null;o.empty=true;o.revealed=true}}
+ for(const id in st){const o=st[id];if(o.revealed||o.empty||!used.has(o.token))continue;const n=(pools[get(id).color]||[]).pop();delete o.form;if(n)o.token=n;else{o.token=null;o.empty=true;o.revealed=true}}
  sync=Math.max(sync,s.seq|0);
  restoreQ=(oldPlayers||[]).map(p=>({c:p.c,pos:s.pos[p.id],home:s.home&&s.home[p.id],entry:s.entry&&s.entry[p.id]}));
  restorePlayers();log('host: restored the board from the previous host');snapshot();return true}
@@ -208,7 +208,7 @@ function setCaught(names){if(mode!=='host')return;const now=new Set(names||[]);
  const prev=owned;owned=new Set([...now,...boardCaught]);
  for(const c in pools)pools[c]=pools[c].filter(n=>!owned.has(n));
  for(const id in st){const o=st[id];if(!o.token||o.revealed||o.empty||!owned.has(o.token))continue;
-  const n=(pools[get(id).color]||[]).pop();if(n)o.token=n;else{o.token=null;o.empty=true;o.revealed=true}}
+  const n=(pools[get(id).color]||[]).pop();delete o.form;if(n)o.token=n;else{o.token=null;o.empty=true;o.revealed=true}}
  const onMap=new Set();for(const id in st)if(st[id].token)onMap.add(st[id].token);
  prev.forEach(n=>{if(owned.has(n)||onMap.has(n))return;const c=colorOf(n);if(c&&!pools[c].includes(n)){pools[c].push(n);shuf(pools[c])}});
  snapshot()}
@@ -217,6 +217,10 @@ function setCaught(names){if(mode!=='host')return;const now=new Set(names||[]);
 // out like any catch made on the board) or 'returned' (back in its pool, reshuffled). A token still held after 10 minutes (a
 // player who left mid-attempt) goes back by itself, and exportState() writes held tokens back into their pools.
 let held=new Map();
+// A Pokémon the app shows in a form (the pool holds one token per form-change group): the form is remembered on the space while it lies face up.
+// o.form={rep,name}; it only counts while o.token is still that rep, and it is dropped whenever the space's token changes.
+const fm=o=>(o&&o.form&&o.form.rep===o.token)?o.form.name:null;
+function setSpaceForm(id,rep,name){const o=st[id];if(mode!=='host'||!o||!o.revealed||o.empty||o.token!==rep||!name)return false;if(o.form&&o.form.rep===rep&&o.form.name===name)return true;o.form={rep,name};snapshot();return true}
 function backToPool(n){const c=colorOf(n);if(c&&!owned.has(n)&&!pools[c].includes(n)){pools[c].push(n);shuf(pools[c])}}
 function releaseStale(){const now=Date.now();held.forEach((t,n)=>{if(now-t>6e5){held.delete(n);backToPool(n);log(`host: ${n} went back to its pool (Safari attempt abandoned)`)}})}
 function poolList(c){if(mode!=='host'||!pools[c])return[];releaseStale();return pools[c].slice()}
@@ -235,7 +239,7 @@ function drawLegendary(){if(mode!=='host')return null;releaseStale();
  const c=SP.filter(s=>s.type==='catch'&&s.color==='orange'&&st[s.id]&&st[s.id].token&&!st[s.id].empty&&!busy.has(s.id));
  if(!c.length)return null;
  const s=c[Math.floor(Math.random()*c.length)],o=st[s.id];n=o.token;
- if(o.boss){o.boss=false;o.cleared=true}o.dup=false;o.token=null;o.empty=true;o.revealed=false;
+ if(o.boss){o.boss=false;o.cleared=true}o.dup=false;delete o.form;o.token=null;o.empty=true;o.revealed=false;
  held.set(n,Date.now()+72e5);log(`host: ${n} taken off the orange space ${s.id} (Roaming Legend)`);snapshot();return n}
 // Moves a player's marker straight to a space (an id, or its label such as 'Olivine City') with no landing prompt -- a lost Battle
 // sends the player home. Returns the label of the space it landed on, or '' when nothing moved.
@@ -264,13 +268,13 @@ function restoreState(s){if(mode!=='host'||!s||s.v!==1||!s.spaces||!s.pools)retu
 // A guest who reconnects gets a new connection id; the app calls this with the old and new ids (matched by guestClientId).
 function adoptPlayer(o,n){if(mode!=='host'||!o||!n||o===n||pos[o]===undefined)return false;
  if(restoreQ){restoreQ=restoreQ.filter(q=>q.from!==o);if(!restoreQ.length)restoreQ=null}pos[n]=pos[o];if(entry[o]){entry[n]=entry[o];delete entry[o]}placed.add(n);if(home[o]!==undefined)home[n]=home[o];delete pos[o];delete home[o];delete pendingHome[o];if(pendingEnc[o]){pendingEnc[n]=pendingEnc[o];delete pendingEnc[o]}snapshot();return true}
-function snapshot(){sync++;const sp={};for(const id in st){const o=st[id];sp[id]={empty:o.empty,revealed:o.revealed,token:(o.revealed&&!o.empty)?o.token:null,boss:o.boss}}
+function snapshot(){sync++;const sp={};for(const id in st){const o=st[id];sp[id]={empty:o.empty,revealed:o.revealed,token:(o.revealed&&!o.empty)?o.token:null,form:(o.revealed&&!o.empty)?fm(o):null,boss:o.boss}}
  lastSnapStr=JSON.stringify({seq:sync,pos,home,entry,spaces:sp});if(mode==='host')send({type:'board-state',snap:lastSnapStr});log(`host → ${PL.length} guests: board-state #${sync} (${lastSnapStr.length} bytes)`);leakCheck();draw();renderHost()}
 function leakCheck(){const rev=new Set(),hid=new Set();for(const id in st){const o=st[id];if(o.token)(o.revealed?rev:hid).add(o.token)}for(const c in pools)pools[c].forEach(n=>hid.add(n));rev.forEach(n=>hid.delete(n));
  const bad=[...hid].filter(n=>lastSnapStr.includes(JSON.stringify(n)));
  $('leak').innerHTML=bad.length?`<b style="color:#d03a2f">✗ LEAK: ${bad.join(', ')}</b>`:`<span style="color:#2f9e44">✓ Leak check passed</span> <small>(${hid.size} hidden names, none in the snapshot)</small>`;
  $('snapj').textContent=JSON.stringify(JSON.parse(lastSnapStr),null,1)}
-function buildModel(){if(omni()){const sp={};for(const id in st){const o=st[id];sp[id]={empty:o.empty,revealed:o.revealed,token:o.token,boss:o.boss}}M={peek:true,pos,home,entry,spaces:sp}}
+function buildModel(){if(omni()){const sp={};for(const id in st){const o=st[id];sp[id]={empty:o.empty,revealed:o.revealed,token:o.token,form:fm(o),boss:o.boss}}M={peek:true,pos,home,entry,spaces:sp}}
  else M=Object.assign({pos:{},home:{},spaces:{}},lastSnapStr?JSON.parse(lastSnapStr):{})}
 function renderView(){$('vw').innerHTML=[['host','Host'],...PL.map(q=>[q.id,q.name])].map(([v,n])=>`<button class="${v===view?'on':''}" data-v="${v}">${n}</button>`).join('');
  $('vw').querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>setView(b.dataset.v));
@@ -316,18 +320,18 @@ function hostMove(p,to,path){const prev=pos[p];const ok=validPath(path,prev,to);
 function landEvent(p,id,passed,here){const s=get(id),homeOpts=[...passed.map(c=>({id:c,label:get(c).label||c,how:'passed through'})),...(s.type==='city'?[{id,label:s.label||id,how:''}]:[])].filter(o=>home[p]!==o.id);
  pendingHome[p]=homeOpts.map(o=>o.id);pendingEnc[p]=null;let kind=(s.type==='city'||s.type==='special')?s.type:s.type==='event'?'event':'none';const o=st[id];
  if(s.type==='catch'&&o){if(o.empty)kind='empty';else{kind='catch';pendingEnc[p]=id}} // nothing is revealed until the player chooses to encounter it
- opts.onLanding({player:p,space:{id:s.id,type:s.type,label:s.label,color:s.color||null,actions:s.actions||[]},kind,token:(kind==='catch'&&o.revealed)?o.token:null,boss:kind==='catch'&&o.revealed&&!!o.boss,alsoHere:here,alsoHereIds:OUT.has(p)?[]:PL.filter(q=>q.id!==p&&pos[q.id]===id&&!OUT.has(q.id)).map(q=>({id:q.id,name:q.name})),homeOptions:homeOpts})}
+ opts.onLanding({player:p,space:{id:s.id,type:s.type,label:s.label,color:s.color||null,actions:s.actions||[]},kind,token:(kind==='catch'&&o.revealed)?o.token:null,form:(kind==='catch'&&o.revealed)?fm(o):null,boss:kind==='catch'&&o.revealed&&!!o.boss,alsoHere:here,alsoHereIds:OUT.has(p)?[]:PL.filter(q=>q.id!==p&&pos[q.id]===id&&!OUT.has(q.id)).map(q=>({id:q.id,name:q.name})),homeOptions:homeOpts})}
 // The player chose to encounter the wild Pokémon on the space they are standing on: only now is it revealed.
 function acceptEncounter(p){const id=pendingEnc[p];if(!id||pos[p]!==id)return false;const o=st[id];if(!o||o.empty||!o.token)return false;pendingEnc[p]=null;
  const fresh=!o.revealed; // it was face-down until now (justRevealed in the landing info: the app's Radio: PKMN March card listens for it)
  if(!o.revealed){o.revealed=true;log(`host: reveal ${id} (${o.token}) to everyone`);snapshot()}
- const s=get(id);opts.onLanding({player:p,space:{id:s.id,type:s.type,label:s.label,color:s.color||null,actions:s.actions||[]},kind:'encounter',token:o.token,boss:!!o.boss,justRevealed:fresh,alsoHere:[],homeOptions:[]});return true}
+ const s=get(id);opts.onLanding({player:p,space:{id:s.id,type:s.type,label:s.label,color:s.color||null,actions:s.actions||[]},kind:'encounter',token:o.token,form:fm(o),boss:!!o.boss,justRevealed:fresh,alsoHere:[],homeOptions:[]});return true}
 // "Look For Other Pokémon": the face-up wild Pokémon on the player's space goes back to its pool, a different one of that color is dealt
 // face-up in its place, and the encounter starts with it. (Bosses/Legendaries have a fixed Pokémon, and an empty pool leaves it as is: noOthers.)
 function rerollEncounter(p){const id=pendingEnc[p];if(!id||pos[p]!==id)return false;const o=st[id];if(!o||o.empty||!o.token||o.boss||!o.revealed)return false;
  const s=get(id),c=o.home||s.color,pool=pools[c]||[],others=pool.filter(n=>n!==o.token),noOthers=!others.length;
- if(!noOthers){const n=others[Math.floor(Math.random()*others.length)],old=o.token;pool.splice(pool.indexOf(n),1);o.token=n;backToPool(old);log(`host: ${p} looked for another Pokémon on ${id}: ${old} back to the pool, ${n} dealt`);snapshot()}
- pendingEnc[p]=null;opts.onLanding({player:p,space:{id:s.id,type:s.type,label:s.label,color:s.color||null,actions:s.actions||[]},kind:'encounter',token:o.token,boss:false,noOthers,alsoHere:[],homeOptions:[]});return true}
+ if(!noOthers){const n=others[Math.floor(Math.random()*others.length)],old=o.token;pool.splice(pool.indexOf(n),1);delete o.form;o.token=n;backToPool(old);log(`host: ${p} looked for another Pokémon on ${id}: ${old} back to the pool, ${n} dealt`);snapshot()}
+ pendingEnc[p]=null;opts.onLanding({player:p,space:{id:s.id,type:s.type,label:s.label,color:s.color||null,actions:s.actions||[]},kind:'encounter',token:o.token,form:fm(o),boss:false,noOthers,alsoHere:[],homeOptions:[]});return true}
 // ---------- Radio: PKMN March: a hidden Pokémon was just revealed on the player's space (host only) ----------
 // radioOffer(p) draws up to two more tokens of the space's pool colour (held out of the pool like any Safari / Frontier draw) and returns
 // {original,drawn}. radioKeep(p,name) makes the chosen one -- the revealed token, or one of the drawn -- the Pokémon on the space, puts the
@@ -346,10 +350,10 @@ function radioKeep(p,name){const r=radioOffers[p];if(mode!=='host'||!r||pos[p]!=
  const o=st[r.id];if(!o||!o.revealed||o.token!==r.original){radioCancel(p);return false}
  if(name!==r.original&&!r.drawn.includes(name))return false;
  delete radioOffers[p];
- if(name!==r.original){if(!o.dup)backToPool(r.original);o.token=name;o.dup=false;held.delete(name)}
+ if(name!==r.original){if(!o.dup)backToPool(r.original);delete o.form;o.token=name;o.dup=false;held.delete(name)}
  r.drawn.forEach(n=>{if(n!==name)settlePoolToken(n,'returned')});
  log(`host: ${p} kept ${name} on ${r.id}`);snapshot();pendingEnc[p]=null;
- const s=get(r.id);opts.onLanding({player:p,space:{id:s.id,type:s.type,label:s.label,color:s.color||null,actions:s.actions||[]},kind:'encounter',token:o.token,boss:false,alsoHere:[],homeOptions:[]});return true}
+ const s=get(r.id);opts.onLanding({player:p,space:{id:s.id,type:s.type,label:s.label,color:s.color||null,actions:s.actions||[]},kind:'encounter',token:o.token,form:fm(o),boss:false,alsoHere:[],homeOptions:[]});return true}
 function land(p,id,passed=[]){radioCancel(p);const s=get(id),here=OUT.has(p)?[]:PL.filter(q=>q.id!==p&&pos[q.id]===id&&!OUT.has(q.id)).map(q=>q.name),name=PL.find(q=>q.id===p).name;
  if(mode==='host'&&opts.onLanding){landEvent(p,id,passed,here);return}
  let h=`<b>${name}</b> landed on <b>${s.label||s.type+' '+s.id}</b>.`;
@@ -368,7 +372,7 @@ function resolve(id,out){const s=get(id),o=st[id];log(`battle result on ${id}: $
  let back=null;
  if(out==='defeated'){if(o.dup)log(`host: duplicate ${o.token} disappears (not returned to a pool)`);else if(!owned.has(o.token))back={c:o.home||s.color,n:o.token}}
  else{log(`host: ${o.token} leaves the game`);boardCaught.add(o.token)}
- if(o.boss){o.boss=false;o.cleared=true}o.dup=false;o.home=s.color;
+ if(o.boss){o.boss=false;o.cleared=true}o.dup=false;delete o.form;o.home=s.color;
  let nt=null;if(s.color!=='orange'&&pools[s.color].length)nt=pools[s.color].pop();
  // Nothing else left in this pool to deal: the defeated one stays in play on its own space rather than vanishing from the map.
  if(!nt&&back&&back.c===s.color&&s.color!=='orange'){nt=back.n;back=null;log(`host: no other ${s.color} Pokémon left — ${nt} is dealt face-down again`)}
@@ -409,12 +413,12 @@ function draw(){buildModel();let h=(img&&(bgFail||!canBmp))?`<image href="${img}
   if(s.type==='city'||s.type==='special')h+=`<rect x="${s.x-e.w/2}" y="${s.y-e.h/2}" width="${e.w}" height="${e.h}" rx="${R*.3}" fill="${s.type==='city'?'#1b1b1b':'#8a8a92'}" opacity="${fo}"/><text x="${s.x}" y="${s.y+R*.35}" text-anchor="middle" fill="#fff" font-size="${R*.9}">${s.label||s.id}</text>`;
   else if(s.type==='event')h+=`<circle cx="${s.x}" cy="${s.y}" r="${R*1.5*CS}" fill="${COL[s.color]||'#f2f2f2'}" stroke="#000" stroke-width="${R*.1}" opacity="${fo}"/><text x="${s.x}" y="${s.y+R*.45}" text-anchor="middle" font-size="${R*1.3}" font-weight="700" fill="#fff" stroke="#000" stroke-width="${R*.14}" paint-order="stroke">E</text>`;
   else if(s.type==='catch'){const em=o&&o.empty;h+=`<circle cx="${s.x}" cy="${s.y}" r="${R*1.5*CS}" fill="${COL[s.color]||'#999'}" opacity="${em?.25:fo}" stroke="#000" stroke-width="${R*.1}"/>`+
-   (em?`<text x="${s.x}" y="${s.y+R*.4}" text-anchor="middle" font-size="${R*1.1}">✕</text>`:o.revealed?(tokUrl(o.token)?'':`<text x="${s.x}" y="${s.y+R*.3}" text-anchor="middle" font-size="${R*.65}" fill="#fff" stroke="#000" stroke-width="${R*.12}" paint-order="stroke" font-weight="700">${o.token.slice(0,7)}</text>`):`<text x="${s.x}" y="${s.y+R*.5}" text-anchor="middle" font-size="${R*1.4}" fill="#fff" stroke="#000" stroke-width="${R*.12}" paint-order="stroke" font-weight="700">?</text>`+(M.peek&&o.token?`<text x="${s.x}" y="${s.y+R*2.5}" text-anchor="middle" font-size="${R*.7}" font-style="italic" fill="#fff" stroke="#000" stroke-width="${R*.15}" paint-order="stroke">${o.token}</text>`:''))+
+   (em?`<text x="${s.x}" y="${s.y+R*.4}" text-anchor="middle" font-size="${R*1.1}">✕</text>`:o.revealed?(tokUrl(o.form||o.token)?'':`<text x="${s.x}" y="${s.y+R*.3}" text-anchor="middle" font-size="${R*.65}" fill="#fff" stroke="#000" stroke-width="${R*.12}" paint-order="stroke" font-weight="700">${(o.form||o.token).slice(0,7)}</text>`):`<text x="${s.x}" y="${s.y+R*.5}" text-anchor="middle" font-size="${R*1.4}" fill="#fff" stroke="#000" stroke-width="${R*.12}" paint-order="stroke" font-weight="700">?</text>`+(M.peek&&o.token?`<text x="${s.x}" y="${s.y+R*2.5}" text-anchor="middle" font-size="${R*.7}" font-style="italic" fill="#fff" stroke="#000" stroke-width="${R*.15}" paint-order="stroke">${o.token}</text>`:''))+
    (o.boss?`<text x="${s.x+R*1.3*CS}" y="${s.y-R*CS}" font-size="${R*1.2}" fill="#ffd43b" stroke="#000" stroke-width="${R*.08}">★</text>`:'')}}
  for(const s of SP){if(DISPLAY)break;if(s.type!=='catch')continue;const o=M.spaces[s.id];if(!o||!o.revealed||o.empty||!o.token)continue;
-  const u=tokUrl(o.token),rr=R*1.5*CS*TKS;
-  if(u)h+=`<g data-tk="${xa(o.token)}" style="cursor:pointer"><image href="${xa(u)}" x="${s.x-rr+rr*2*TKX}" y="${s.y-rr-rr*2*TKY}" width="${rr*2}" height="${rr*2}" preserveAspectRatio="xMidYMid meet" pointer-events="all"/></g>`;
-  else if(!sm&&tokFailed(o.token))h+=`<text x="${s.x+rr*2*TKX}" y="${s.y+R*.3-rr*2*TKY}" text-anchor="middle" font-size="${R*.65}" fill="#fff" stroke="#000" stroke-width="${R*.12}" paint-order="stroke" font-weight="700" pointer-events="none">${o.token.slice(0,7)}</text>`}
+  const tn=o.form||o.token,u=tokUrl(tn),rr=R*1.5*CS*TKS;
+  if(u)h+=`<g data-tk="${xa(tn)}" style="cursor:pointer"><image href="${xa(u)}" x="${s.x-rr+rr*2*TKX}" y="${s.y-rr-rr*2*TKY}" width="${rr*2}" height="${rr*2}" preserveAspectRatio="xMidYMid meet" pointer-events="all"/></g>`;
+  else if(!sm&&tokFailed(tn))h+=`<text x="${s.x+rr*2*TKX}" y="${s.y+R*.3-rr*2*TKY}" text-anchor="middle" font-size="${R*.65}" fill="#fff" stroke="#000" stroke-width="${R*.12}" paint-order="stroke" font-weight="700" pointer-events="none">${tn.slice(0,7)}</text>`}
  if(!DISPLAY)PL.forEach((q,i)=>{const c=get(M.home[q.id]);if(!c)return;const d=dims(c),cx=c.x-d.w/2+R*(.7+1.2*i),cy=c.y-d.h/2-R*.1;h+=`<polygon points="${cx},${cy-R*.55} ${cx+R*.55},${cy} ${cx+R*.55},${cy+R*.55} ${cx-R*.55},${cy+R*.55} ${cx-R*.55},${cy}" fill="${q.c}" stroke="#fff" stroke-width="${R*.12}" pointer-events="none"/>`});
  // Whose turn it is (set by the app with setTurn): a pulsing ring in the player's color around their marker, under the marker itself.
  if(TURN&&!DISPLAY){const q=PL.find(o=>o.id===TURN);if(q&&get(M.pos[q.id])){const [x,y]=(drag&&drag.p===q.id)?[drag.x,drag.y]:tokenXY(M.pos[q.id])(q);
@@ -651,7 +655,7 @@ return{
  resend(){if(mode==='host'&&lastSnapStr)send({type:'board-state',snap:lastSnapStr})},
  restoreSnapshot,
  setCaught,exportState,restoreState,adoptPlayer,
- poolList,takeFromPool,settlePoolToken,drawFromPool,drawLegendary,radioOffer,radioKeep,movePlayer,where,spaceOf,stayOnSpace,
+ poolList,takeFromPool,settlePoolToken,setSpaceForm,drawFromPool,drawLegendary,radioOffer,radioKeep,movePlayer,where,spaceOf,stayOnSpace,
  homeOf:p=>{const id=curHome()[p],s=id&&get(id);return s?{id:s.id,label:s.label||''}:null},
  cities:()=>SP.filter(s=>s.type==='city').map(s=>({id:s.id,label:s.label||'',fly:!!s.fly,actions:s.actions||[]})),
  fit:()=>fitView(),
