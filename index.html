@@ -3882,9 +3882,27 @@
             if (save.pokedex && Array.isArray(save.pokedex.tags) && save.pokedex.tags.length) return save.pokedex.tags.slice();
             return save.region ? [String(save.region).toLowerCase()] : null;
         }
+        // ---- Form-change groups (Castform, Rotom, ...): one token in the pool, a form is picked when it is met ----
+        let FORM_GROUPS = null, FORM_KEY_BY_NAME = null;
+        function formBuildGroups() {
+            if (FORM_GROUPS) return;
+            FORM_GROUPS = {}; FORM_KEY_BY_NAME = {};
+            Object.values(POKEMON_BY_NAME).forEach(p => {
+                if (!(p.tags || []).includes('formchange')) return;
+                const key = String(p.name).split(' (')[0]; // "Rotom (Heat)" -> "Rotom"; "Galarian Darmanitan (Zen Mode)" is its own group
+                (FORM_GROUPS[key] = FORM_GROUPS[key] || []).push(p.name);
+                FORM_KEY_BY_NAME[p.name] = key;
+            });
+        }
+        function formKeyOf(name) { formBuildGroups(); return FORM_KEY_BY_NAME[name] || null; }
+        function formGroupMembers(name) { const k = formKeyOf(name); return k ? FORM_GROUPS[k].slice() : [name]; }
+        function formRep(name) { const k = formKeyOf(name); return k ? FORM_GROUPS[k][0] : name; } // the token that stands for the whole group in the pool
+        function formRandomOf(name) { const m = formGroupMembers(name); return m[Math.floor(Math.random() * m.length)]; }
         function pokedexCount(tags) {
             if (!tags || !tags.length) return 0;
-            return Object.values(POKEMON_BY_NAME).filter(p => { const t = p.tags || []; return tags.some(x => t.includes(x)) && !TEAM_ADD_FORCED_EXCLUDE_TAGS.some(f => t.includes(f)); }).length;
+            const seen = new Set();
+            Object.values(POKEMON_BY_NAME).forEach(p => { const t = p.tags || []; if (tags.some(x => t.includes(x)) && !TEAM_ADD_FORCED_EXCLUDE_TAGS.some(f => t.includes(f))) seen.add(formKeyOf(p.name) ? 'form:' + formKeyOf(p.name) : p.name); }); // a form-change group counts as one Pok\u00e9mon
+            return seen.size;
         }
         function pokedexHasFossils(tags) {
             return Object.values(POKEMON_BY_NAME).some(p => { const t = p.tags || []; return t.includes('fossil') && tags.some(x => t.includes(x)) && !TEAM_ADD_FORCED_EXCLUDE_TAGS.some(f => t.includes(f)); });
@@ -15131,8 +15149,17 @@
             if (overlay) overlay.classList.remove('visible');
         }
 
-        function addOrQueueTeamMember(memberSource, sourceInstanceId) {
+        function addOrQueueTeamMember(memberSource, sourceInstanceId, formChosen) {
             if (!canAddTeamMemberNow()) { showGameToast(PREGAME_TEAM_MESSAGE); return; }
+            if (!formChosen && formNeedsChoice(memberSource.name)) { // a form-change Pok\u00e9mon: the player picks its form first
+                formChoose(memberSource.name, chosen => {
+                    const e = POKEMON_BY_NAME[chosen];
+                    const src = e ? { dex: (e.tags && e.tags[0]) || '', name: e.name, src: e.src, shinysrc: e.shinysrc || '', shiny: !!memberSource.shiny && !!e.shinysrc, level: memberSource.level } : memberSource;
+                    addOrQueueTeamMember(src, sourceInstanceId, true);
+                    openGamePanel(); setGameScreen('team'); renderTeamGrid();
+                });
+                return;
+            }
             const member = {
                 dex: memberSource.dex || '',
                 name: memberSource.name || '',
@@ -21670,8 +21697,17 @@
                 else showGameToast(card.name + ': draw ' + n + ' card' + (n === 1 ? '' : 's') + ' from your physical ' + deck + '.');
             }
         }
-        function applyCaughtWildMember(member) {
+        function applyCaughtWildMember(member, formChosen) {
             if (!member || isActiveSaveReadOnly()) return;
+            if (!formChosen && formNeedsChoice(member.name)) { // pick its form before it joins (the form it was met in is pre-selected)
+                formChoose(member.name, chosen => {
+                    const e = POKEMON_BY_NAME[chosen];
+                    if (e && e.name !== member.name) { member.name = e.name; member.src = e.src; member.shinysrc = e.shinysrc || ''; member.dex = (e.tags && e.tags[0]) || member.dex; if (!e.shinysrc) member.shiny = false; }
+                    applyCaughtWildMember(member, true);
+                    openGamePanel(); setGameScreen('team'); renderTeamGrid();
+                });
+                return;
+            }
 
             member.dynamaxed = false;
             delete member.levelOverride; // Black Flute's level only lasts for the Battle -- a caught Pok\u00e9mon keeps its real one
@@ -24943,6 +24979,10 @@
                     boardHandleCaught(conn.peer, data);
                 } else if (data.type === 'board-sethome' && typeof data.city === 'string') {
                     boardHandleSetHome(conn.peer, data);
+                } else if (data.type === 'board-fossil-pool') {
+                    boardHandleFossilPool(conn.peer);
+                } else if (data.type === 'board-fossil-take' && typeof data.name === 'string') {
+                    boardHandleFossilTake(conn.peer, data);
                 } else if (data.type === 'board-safari-pool') {
                     boardHandleSafariPool(conn.peer);
                 } else if (data.type === 'board-safari-take' && typeof data.name === 'string') {
@@ -26019,6 +26059,7 @@
                      'tokenImage', 'tokenArt', 'getPools', 'checkpointImages'].forEach(k => { delete mountOpts[k]; });
                 }
                 boardCtrl = window.BoardMap.mount(body, mountOpts);
+                if (!guest) boardWrapFormPools(boardCtrl);
                 boardSig = sig;
                 boardSaveKey = saveKey;
                 boardSaveDirty = false;
@@ -27110,7 +27151,7 @@
             if (lobbyState.role === 'guest' && activeGuestSaveId !== null) S = gameGuestSaves[activeGuestSaveId];
             else if (activeSaveSlot !== null) S = gameSaves[activeSaveSlot];
             const members = (S && S.team && S.team.members) || [];
-            return [...new Set(members.filter(m => m && !m.gymLeaderId).map(m => m.caughtAs || m.name).filter(Boolean))];
+            return [...new Set(members.filter(m => m && !m.gymLeaderId).map(m => m.caughtAs || m.name).filter(Boolean).map(n => formGroupingOn() ? formRep(n) : n))];
         }
         function boardReportCaught(force) {
             try {
@@ -27130,7 +27171,7 @@
         function boardApplyCaught() {
             if (!boardCtrl || lobbyState.role === 'guest') return;
             const all = new Set();
-            Object.values(boardCaughtReports).forEach(list => list.forEach(n => all.add(n)));
+            Object.values(boardCaughtReports).forEach(list => list.forEach(n => { all.add(n); boardFossilReserved.delete(n); }));
             boardCtrl.setCaught([...all]);
         }
         function boardBroadcastCaughtRequest() {
@@ -27204,6 +27245,8 @@
         if (window.addEventListener) window.addEventListener('pagehide', () => boardSaveNow(true));
         let boardFossilPool = []; // fossil-tagged tokens kept apart for the Fossil Discovery card (Keep Fossils Separate)
         function boardPoolsFor(cols, region, poolTags, keepFossils) {
+            const groupForms = keepFossils !== null && keepFossils !== undefined; // saves made with a Pok\u00e9dex choice: one token per form-change group
+            const groupDone = new Set();
             const wantTags = (poolTags && poolTags.length) ? poolTags : [region];
             const colorTag = { pink: 'pink', green: 'green', blue: 'blue', yellow: 'yellow', red: 'red' };
             const pools = {};
@@ -27218,12 +27261,15 @@
                     boardFossilPool.push(p.name);
                     if (keepFossils === true) return;
                 }
+                const fk = groupForms ? formKeyOf(p.name) : null;
+                if (fk && groupDone.has(fk)) return;
                 const hits = Object.keys(colorTag).filter(c => tags.includes(colorTag[c]));
                 let color = null;
                 if (tags.includes('legendary')) color = 'orange';
                 else if (hits.length === 1) color = hits[0];
                 if (!color) { boardPoolAudit.push(p.name + (hits.length ? ' (several color tags)' : ' (no color tag)')); return; }
-                if (pools[color]) pools[color].push(p.name);
+                if (fk) groupDone.add(fk);
+                if (pools[color]) pools[color].push(fk ? FORM_GROUPS[fk][0] : p.name);
             });
             if (boardPoolAudit.length) console.warn('[board] Pokémon left out of the pools:', boardPoolAudit);
             if (!Object.values(pools).some(a => a.length)) console.warn('[board] no Pokémon carry the "' + region + '" tag, so every pool is empty');
@@ -27233,7 +27279,7 @@
             boardSaveNow(true); // whatever the old game's board had reached is saved to THAT save before it's dropped
             boardSaveKey = null; boardSaveDirty = false;
             if (boardCtrl) { try { boardCtrl.destroy(); } catch (err) { /* already gone */ } boardCtrl = null; }
-            boardSig = null; boardPendingRestore = null; boardEncounter = null;
+            boardSig = null; boardPendingRestore = null; boardEncounter = null; boardFossilReserved = new Set();
             boardCaughtReports = {}; boardLastReportSig = null; boardClientPeer = {};
             boardLastState = null; boardLastPlayers = null;
             const mount = document.getElementById('game-board-mount');
@@ -27277,7 +27323,76 @@
                 }
             }, 100);
         }
+        function formGroupingOn() { const sv = getActiveSaveData(); return pokedexKeepFossils(sv) !== null; }
+        let formStickyList = {}, formLandingRoll = {};
+        function boardWrapFormPools(c) { // the board library only knows the group's one token; every name crossing the boundary is translated
+            if (!c || c.__formWrapped) return;
+            c.__formWrapped = true;
+            try {
+                ['drawFromPool', 'drawLegendary'].forEach(k => { if (typeof c[k] !== 'function') return; const o = c[k].bind(c);
+                    c[k] = (...a) => { const r = o(...a); return (r && typeof r === 'string' && formGroupingOn() && formRep(r) === r) ? formRandomOf(r) : r; }; });
+                ['settlePoolToken', 'takeFromPool'].forEach(k => { if (typeof c[k] !== 'function') return; const o = c[k].bind(c);
+                    c[k] = (...a) => { const nameAt = k === 'takeFromPool' ? 1 : 0; if (formGroupingOn() && typeof a[nameAt] === 'string') { const r = formRep(a[nameAt]); delete formStickyList[r]; a[nameAt] = r; } return o(...a); }; });
+                if (typeof c.poolList === 'function') { const o = c.poolList.bind(c);
+                    c.poolList = (...a) => { const l = o(...a); if (!Array.isArray(l) || !formGroupingOn()) return l;
+                        return l.map(n => (formKeyOf(n) && formRep(n) === n) ? (formStickyList[n] = formStickyList[n] || formRandomOf(n)) : n); }; }
+                if (typeof c.setCaught === 'function') { const o = c.setCaught.bind(c);
+                    c.setCaught = (names) => o(formGroupingOn() && Array.isArray(names) ? [...new Set(names.map(formRep))] : names); }
+            } catch (err) { console.warn('[board] could not wrap the pool methods for form changes', err); }
+        }
+        function formLandingToken(info) { // a landing shows the group's token: pick its form (kept for the encounter that follows)
+            const t = info.token;
+            if (!t || !formGroupingOn() || !formKeyOf(t) || formRep(t) !== t) return t;
+            const cached = formLandingRoll[info.player];
+            let form = (cached && cached.rep === t) ? cached.form : formRandomOf(t);
+            if (info.kind === 'encounter') delete formLandingRoll[info.player]; else formLandingRoll[info.player] = { rep: t, form };
+            return form;
+        }
+        // ---- Choose a form when a form-change Pok\u00e9mon joins the team (caught, or gained from a card) ----
+        let formChooseQueue = [], formChooseCur = null;
+        function formNeedsChoice(name) {
+            return !!(name && formGroupingOn() && formKeyOf(name) && formGroupMembers(name).length > 1);
+        }
+        function buildFormChooseOverlay() {
+            let ov = document.getElementById('game-form-choose-overlay');
+            if (ov) return ov;
+            ov = document.createElement('div');
+            ov.id = 'game-form-choose-overlay';
+            ov.innerHTML = `<div class="game-confirm-card" role="dialog" aria-label="Choose a Form">
+                <p class="game-confirm-title">Choose a Form</p>
+                <p class="game-confirm-subtext game-form-choose-text"></p>
+                <div class="game-form-choose-list"></div>
+                <div class="game-save-slot-actions"><button type="button" class="filter-btn" id="game-form-choose-ok">Confirm</button></div></div>`;
+            const host = document.getElementById('game-battle-gym-leader-picker-overlay');
+            (host && host.parentNode ? host.parentNode : document.body).insertBefore(ov, host || null);
+            ov.addEventListener('click', (e) => {
+                if (!formChooseCur) return;
+                if (e.target.closest('#game-form-choose-ok')) { const cb = formChooseCur.cb, pick = formChooseCur.pick; formChooseCur = null; ov.classList.remove('visible'); cb(pick); formChooseNext(); return; }
+                const b = e.target.closest('[data-form-name]');
+                if (!b) return;
+                formChooseCur.pick = b.dataset.formName;
+                ov.querySelectorAll('[data-form-name]').forEach(x => x.classList.toggle('include', x === b));
+            });
+            return ov;
+        }
+        function formChooseNext() {
+            if (formChooseCur || !formChooseQueue.length) return;
+            formChooseCur = formChooseQueue.shift();
+            const ov = buildFormChooseOverlay();
+            const base = formKeyOf(formChooseCur.name);
+            ov.querySelector('.game-form-choose-text').textContent = 'Choose which form of ' + base + ' joins your team. It keeps that form while it is on your team.';
+            ov.querySelector('.game-form-choose-list').innerHTML = formGroupMembers(formChooseCur.name).map(n => {
+                const e = POKEMON_BY_NAME[n] || {};
+                return `<button type="button" class="filter-btn${n === formChooseCur.pick ? ' include' : ''}" data-form-name="${escapeHtml(n)}">${e.thumb || e.src ? `<img src="${escapeHtml(e.thumb || e.src)}" alt="">` : ''}<span>${escapeHtml(n)}</span></button>`;
+            }).join('');
+            ov.classList.add('visible');
+        }
+        function formChoose(name, cb) { // cb(chosenName) once the player has picked (the form it was met in is pre-selected)
+            formChooseQueue.push({ name, pick: name, cb });
+            formChooseNext();
+        }
         function boardOnLanding(info) {
+            if (info && info.token) info.token = formLandingToken(info);
             if (info.kind === 'encounter') boardEncounter = { spaceId: info.space.id, playerId: info.player, name: info.token, uid: null };
             if (info.player === (getMyLobbyPlayerId() || 'host')) { boardDeliverLanding(info); return; }
             const entry = lobbyState.connections.get(info.player);
@@ -28563,6 +28678,79 @@
         }
         let boardSafariPoolCb = null;   // a guest's pending "what's in the pool?" request
         let boardSafariTakeCb = null;   // ... and its pending "take this one" request: { name, cb }
+        // ---- Fossil Discovery: the player picks from the separate fossil pool (Virtual saves with a Pok\u00e9dex choice) ----
+        let boardFossilReserved = new Set(), fossilPoolCb = null, fossilTakeCb = null;
+        function fossilFlowApplies() { return isVirtualDecksEnabledForActiveSave() && pokedexKeepFossils(getActiveSaveData()) !== null; }
+        function fossilAvailableNow() { // host side: the fossil pool minus every Pok\u00e9mon already on a team, reserved by a Fossil Discovery pick, or sitting on this player's Permanent cards
+            const gone = new Set(boardFossilReserved);
+            Object.values(boardCaughtReports).forEach(l => (l || []).forEach(n => gone.add(n)));
+            boardMyCaughtNames().forEach(n => gone.add(n));
+            try { getLocalPermanentArray().forEach(e => { if (e && e.pokemonPick && e.pokemonPick.name) gone.add(e.pokemonPick.name); }); } catch (err) { /* none */ }
+            const sv = getActiveSaveData(); // rebuilt from the save, so a restored board doesn't matter
+            boardPoolsFor(['pink'], (sv && sv.region) || '', savePokedexTags(sv), pokedexKeepFossils(sv));
+            return boardFossilPool.filter(n => !gone.has(n));
+        }
+        function fossilRequestPool(cb) {
+            if (lobbyState.role === 'guest') { fossilPoolCb = cb; boardSend({ type: 'board-fossil-pool' }); return; }
+            boardEnsureBoard().then(() => cb(fossilAvailableNow())).catch(() => cb([]));
+        }
+        function fossilRequestTake(name, cb) {
+            if (lobbyState.role === 'guest') { fossilTakeCb = { name, cb }; boardSend({ type: 'board-fossil-take', name }); return; }
+            boardEnsureBoard().then(() => { const ok = fossilAvailableNow().includes(name); if (ok) boardFossilReserved.add(name); cb(ok); }).catch(() => cb(false));
+        }
+        function boardHandleFossilPool(peerId) { boardEnsureBoard().then(() => boardSendToPeer(peerId, { type: 'board-fossil-pool-result', names: fossilAvailableNow() })).catch(() => {}); }
+        function boardHandleFossilTake(peerId, data) {
+            boardEnsureBoard().then(() => { const ok = fossilAvailableNow().includes(data.name); if (ok) boardFossilReserved.add(data.name); boardSendToPeer(peerId, { type: 'board-fossil-taken', name: data.name, ok }); }).catch(() => {});
+        }
+        function buildFossilPickOverlay() {
+            let ov = document.getElementById('game-fossil-pick-overlay');
+            if (ov) return ov;
+            ov = document.createElement('div');
+            ov.id = 'game-fossil-pick-overlay';
+            ov.innerHTML = `<div class="game-confirm-card" role="dialog" aria-label="Fossil Discovery">
+                <p class="game-confirm-title">Fossil Discovery</p>
+                <p class="game-confirm-subtext game-fossil-pick-text"></p>
+                <div class="game-form-choose-list game-fossil-pick-list"></div>
+                <div class="game-save-slot-actions"><button type="button" class="filter-btn" id="game-fossil-pick-ok">Confirm</button><button type="button" class="filter-btn exclude" id="game-fossil-pick-cancel">Cancel</button></div></div>`;
+            const host = document.getElementById('game-battle-gym-leader-picker-overlay');
+            (host && host.parentNode ? host.parentNode : document.body).insertBefore(ov, host || null);
+            ov.addEventListener('click', (e) => {
+                if (e.target === ov || e.target.closest('#game-fossil-pick-cancel')) { ov.classList.remove('visible'); return; }
+                const b = e.target.closest('[data-fossil-name]');
+                if (b) { ov.dataset.pick = b.dataset.fossilName; ov.querySelectorAll('[data-fossil-name]').forEach(x => x.classList.toggle('include', x === b)); return; }
+                if (e.target.closest('#game-fossil-pick-ok')) {
+                    const name = ov.dataset.pick;
+                    if (!name) { ov.classList.remove('visible'); return; } // the "none left" message: just close it
+                    fossilRequestTake(name, ok => {
+                        ov.classList.remove('visible');
+                        if (!ok) { showGameToast('Someone else just took that Pok\u00e9mon \u2014 choose another.'); beginFossilPick(); return; }
+                        const entry = POKEMON_BY_NAME[name] || {};
+                        const tags = entry.tags || [];
+                        requestActiveCardPermanent(null, { src: entry.src, name, dex: tags[0] || '', noteColor: NOTE_COLORS.find(col => tags.includes(col)) || null });
+                        openGamePanel();
+                        setGameScreen('decks');
+                    });
+                }
+            });
+            return ov;
+        }
+        function beginFossilPick() {
+            fossilRequestPool(names => {
+                const ov = buildFossilPickOverlay();
+                ov.dataset.pick = '';
+                const list = ov.querySelector('.game-fossil-pick-list'), text = ov.querySelector('.game-fossil-pick-text');
+                const okBtn = ov.querySelector('#game-fossil-pick-ok'), cancelBtn = ov.querySelector('#game-fossil-pick-cancel');
+                if (!names.length) {
+                    text.textContent = 'There are no more Fossil Pok\u00e9mon to choose from. You can discard this card and draw a new Event card.';
+                    list.innerHTML = ''; cancelBtn.style.display = 'none'; okBtn.textContent = 'OK';
+                } else {
+                    text.textContent = 'Choose a Fossil Pok\u00e9mon. It leaves the pool once you pick it.';
+                    cancelBtn.style.display = ''; okBtn.textContent = 'Confirm';
+                    list.innerHTML = names.map(n => { const e = POKEMON_BY_NAME[n] || {}; return `<button type="button" class="filter-btn" data-fossil-name="${escapeHtml(n)}">${e.thumb || e.src ? `<img src="${escapeHtml(e.thumb || e.src)}" alt="">` : ''}<span>${escapeHtml(n)}</span></button>`; }).join('');
+                }
+                ov.classList.add('visible');
+            });
+        }
         function boardSafariRequestPool(cb) {
             if (lobbyState.role === 'guest') { boardSafariPoolCb = cb; boardSend({ type: 'board-safari-pool' }); return; }
             boardEnsureBoard().then(c => cb(c.poolList('yellow'))).catch(() => cb([]));
@@ -30873,6 +31061,12 @@
                     boardShowRoll(data);
                 } else if (data.type === 'board-roll-placed') {
                     boardRollPlaced(data.c);
+                } else if (data.type === 'board-fossil-pool-result' && Array.isArray(data.names)) {
+                    const cb = fossilPoolCb; fossilPoolCb = null;
+                    if (cb) cb(data.names.filter(n => typeof n === 'string'));
+                } else if (data.type === 'board-fossil-taken' && typeof data.name === 'string') {
+                    const waiting = fossilTakeCb; fossilTakeCb = null;
+                    if (waiting && waiting.name === data.name) waiting.cb(!!data.ok);
                 } else if (data.type === 'board-safari-pool-result' && Array.isArray(data.names)) {
                     const cb = boardSafariPoolCb;
                     boardSafariPoolCb = null;
@@ -31273,7 +31467,9 @@
             if (activeCardPermanentBtn) {
                 const info = getActiveCardInfo();
                 const card = info && CARDS_BY_ID[info.cardId];
-                if (card && cardNeedsPokemonChoice(card)) {
+                if (card && card.choosePokemon === 'fossil' && fossilFlowApplies()) {
+                    beginFossilPick(); // Virtual saves: pick from the separate fossil pool instead of the gallery
+                } else if (card && cardNeedsPokemonChoice(card)) {
                     closeGamePanel();
                     beginPermanentPickMode(card.choosePokemon);
                 } else if (card && cardNeedsNoteColor(card)) {
