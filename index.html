@@ -3907,6 +3907,14 @@
         function pokedexHasFossils(tags) {
             return Object.values(POKEMON_BY_NAME).some(p => { const t = p.tags || []; return t.includes('fossil') && tags.some(x => t.includes(x)) && !TEAM_ADD_FORCED_EXCLUDE_TAGS.some(f => t.includes(f)); });
         }
+        function pokedexAllowsOutsideEvolutions(save) { return !(save && save.pokedex && save.pokedex.allowOutsideEvolutions === false); }
+        function evolveTargetsFor(baseEntry) { // evolves_to, minus Pok\u00e9mon outside the save's Pok\u00e9dex when that is switched off
+            const all = (baseEntry && baseEntry.evolves_to) || [];
+            let sv = null; try { sv = getActiveSaveData(); } catch (e) { /* none */ }
+            if (!all.length || pokedexAllowsOutsideEvolutions(sv)) return all;
+            const want = savePokedexTags(sv);
+            return all.filter(n => { const e = POKEMON_BY_NAME[n]; return !e || (e.tags || []).some(t => want.includes(t)); });
+        }
         function pokedexKeepFossils(save) { // true: fossils only in their own pool; false: own pool + a copy in the standard pool; null: old save, no fossil handling
             return (save && save.pokedex && typeof save.pokedex.keepFossils === 'boolean') ? save.pokedex.keepFossils : null;
         }
@@ -3954,7 +3962,7 @@
                         ${extras.map(([t, l]) => `<button type="button" class="filter-btn" data-pd-tag="${t}" data-pd-kind="region" data-pd-extra="${base}">${l}</button>`).join('')}</div>`).join('')}
                 </div>
                 <div class="game-pokedex-overlay-count"></div>
-                <div class="game-save-field game-save-field-toggle game-pokedex-fossil-row" id="game-pokedex-fossil-row" style="display:none"><label id="game-pokedex-fossil-label">Include Fossil Pok\u00e9mon in the Wild Encounter pool?</label><button type="button" class="game-yn-toggle" id="game-pokedex-fossil" role="switch" aria-checked="false" aria-labelledby="game-pokedex-fossil-label"><span class="game-yn-knob"></span></button></div>
+                <div class="game-save-field game-save-field-toggle game-pokedex-fossil-row" id="game-pokedex-fossil-row" style="display:none"><label id="game-pokedex-fossil-label">Include Fossil Pok\u00e9mon in the Wild Encounter pool?</label><button type="button" class="game-yn-toggle" id="game-pokedex-fossil" role="switch" aria-checked="false" aria-labelledby="game-pokedex-fossil-label"><span class="game-yn-knob"></span></button></div><div class="game-save-field game-save-field-toggle game-pokedex-evo-row" id="game-pokedex-evo-row" style="display:none"><label id="game-pokedex-evo-label">Allow Evolutions Outside This Pok\u00e9dex?</label><button type="button" class="game-yn-toggle" id="game-pokedex-evo" role="switch" aria-checked="false" aria-labelledby="game-pokedex-evo-label"><span class="game-yn-knob"></span></button></div>
                 <div class="game-pokedex-overlay-warning"></div>
                 <div class="game-save-slot-actions">
                     <button type="button" class="filter-btn" id="game-pokedex-done">Done</button>
@@ -3977,19 +3985,20 @@
                     closePokedexOverlay(true); return;
                 }
                 if (e.target.closest('#game-pokedex-cancel')) { closePokedexOverlay(false); return; }
-                if (e.target.closest('#game-pokedex-clear')) { pokedexPick = { kind: null, tags: [], keepFossils: true }; renderPokedexOverlay(); return; }
+                if (e.target.closest('#game-pokedex-clear')) { pokedexPick = { kind: null, tags: [], keepFossils: true, allowEvo: false }; renderPokedexOverlay(); return; }
+                if (e.target.closest('#game-pokedex-evo-row')) { pokedexPick.allowEvo = pokedexPick.allowEvo !== true; renderPokedexOverlay(); return; }
                 if (e.target.closest('#game-pokedex-fossil-row')) { pokedexPick.keepFossils = pokedexPick.keepFossils === false; renderPokedexOverlay(); return; }
                 const b = e.target.closest('[data-pd-tag]');
                 if (!b) return;
                 const tag = b.dataset.pdTag, kind = b.dataset.pdKind;
                 if (kind === 'gen') { // Generations stack with each other, but replace any Regional Pok\u00e9dex
-                    if (pokedexPick.kind !== 'gen') pokedexPick = { kind: 'gen', tags: [], keepFossils: pokedexPick.keepFossils };
+                    if (pokedexPick.kind !== 'gen') pokedexPick = { kind: 'gen', tags: [], keepFossils: pokedexPick.keepFossils, allowEvo: pokedexPick.allowEvo };
                     const i = pokedexPick.tags.indexOf(tag);
                     if (i >= 0) pokedexPick.tags.splice(i, 1); else pokedexPick.tags.push(tag);
                     if (!pokedexPick.tags.length) pokedexPick.kind = null;
                 } else if (b.dataset.pdBase) { // one Regional Pok\u00e9dex at a time (it replaces Generations and any other region)
-                    if (pokedexPick.kind === 'region' && pokedexPick.tags[0] === tag) pokedexPick = { kind: null, tags: [], keepFossils: pokedexPick.keepFossils };
-                    else pokedexPick = { kind: 'region', tags: [tag], keepFossils: pokedexPick.keepFossils };
+                    if (pokedexPick.kind === 'region' && pokedexPick.tags[0] === tag) pokedexPick = { kind: null, tags: [], keepFossils: pokedexPick.keepFossils, allowEvo: pokedexPick.allowEvo };
+                    else pokedexPick = { kind: 'region', tags: [tag], keepFossils: pokedexPick.keepFossils, allowEvo: pokedexPick.allowEvo };
                 } else { // an expansion of the selected region
                     if (pokedexPick.kind !== 'region' || pokedexPick.tags[0] !== b.dataset.pdExtra) return;
                     const i = pokedexPick.tags.indexOf(tag);
@@ -4012,6 +4021,12 @@
                 fr.style.display = pokedexHasFossils(pokedexPick.tags.length ? pokedexPick.tags : POKEDEX_GEN_TAGS) ? '' : 'none';
                 fb.setAttribute('aria-checked', pokedexPick.keepFossils === false ? 'true' : 'false');
             }
+            const eb = ov.querySelector('#game-pokedex-evo'), er = ov.querySelector('#game-pokedex-evo-row');
+            if (eb && er) { // only meaningful when the selection leaves some Pok\u00e9mon out
+                const allGens = !pokedexPick.tags.length || (pokedexPick.kind === 'gen' && POKEDEX_GEN_TAGS.every(t => pokedexPick.tags.includes(t)));
+                er.style.display = allGens ? 'none' : '';
+                eb.setAttribute('aria-checked', pokedexPick.allowEvo === true ? 'true' : 'false');
+            }
             pokedexWarned = false;
             const w = ov.querySelector('.game-pokedex-overlay-warning'); if (w) w.classList.remove('visible');
             const c = ov.querySelector('.game-pokedex-overlay-count');
@@ -4020,7 +4035,7 @@
         function openPokedexOverlay(slot) {
             pokedexPickSlot = slot;
             const cur = pokedexNewSel[slot];
-            pokedexPick = cur ? { kind: cur.kind, tags: cur.tags.slice(), keepFossils: cur.keepFossils !== false } : { kind: null, tags: [], keepFossils: true };
+            pokedexPick = cur ? { kind: cur.kind, tags: cur.tags.slice(), keepFossils: cur.keepFossils !== false, allowEvo: cur.allowOutsideEvolutions === true } : { kind: null, tags: [], keepFossils: true, allowEvo: false };
             const ov = buildPokedexOverlay();
             renderPokedexOverlay();
             ov.classList.add('visible');
@@ -4029,7 +4044,7 @@
             const ov = document.getElementById('game-pokedex-overlay');
             if (ov) ov.classList.remove('visible');
             if (apply && pokedexPickSlot !== null) {
-                pokedexNewSel[pokedexPickSlot] = pokedexPick.tags.length ? { kind: pokedexPick.kind, tags: pokedexPick.tags.slice(), keepFossils: pokedexPick.keepFossils !== false } : { kind: null, tags: [], keepFossils: pokedexPick.keepFossils !== false };
+                pokedexNewSel[pokedexPickSlot] = pokedexPick.tags.length ? { kind: pokedexPick.kind, tags: pokedexPick.tags.slice(), keepFossils: pokedexPick.keepFossils !== false, allowOutsideEvolutions: pokedexPick.allowEvo === true } : { kind: null, tags: [], keepFossils: pokedexPick.keepFossils !== false, allowOutsideEvolutions: pokedexPick.allowEvo === true };
                 refreshPokedexField(pokedexPickSlot);
             }
             pokedexPickSlot = null;
@@ -4051,7 +4066,7 @@
                 lastPlayed: now,
                 hostSaveId: generateHostSaveId(),
                 region: options.region, // one of the ids populateGameRegionOptions() pulled from music-tracks.json
-                pokedex: options.pokedex ? (options.pokedex.tags && options.pokedex.tags.length ? options.pokedex : { kind: 'gen', tags: POKEDEX_GEN_TAGS.slice(), keepFossils: options.pokedex.keepFossils !== false }) : { kind: 'gen', tags: POKEDEX_GEN_TAGS.slice(), keepFossils: true }, // { kind: 'gen' | 'region', tags: [...] } -- which Pok\u00e9mon make up the token pool (no choice made: every Generation)
+                pokedex: options.pokedex ? (options.pokedex.tags && options.pokedex.tags.length ? options.pokedex : { kind: 'gen', tags: POKEDEX_GEN_TAGS.slice(), keepFossils: options.pokedex.keepFossils !== false, allowOutsideEvolutions: options.pokedex.allowOutsideEvolutions === true }) : { kind: 'gen', tags: POKEDEX_GEN_TAGS.slice(), keepFossils: true, allowOutsideEvolutions: false }, // { kind: 'gen' | 'region', tags: [...] } -- which Pok\u00e9mon make up the token pool (no choice made: every Generation)
                 gameLength: options.gameLength, // 'short' | 'medium' | 'long' -- see GAME_LENGTH_STAGE_THRESHOLDS
                 typeEffectivenessRule: options.typeEffectivenessRule, // for the future Type Matchup tool
                 hpRule: options.hpRule, // for the future Team Tracker
@@ -11168,7 +11183,7 @@
             const baseEntry = POKEMON_BY_NAME[member.name];
             if (!baseEntry) return unableState(member.fainted);
 
-            const canEvolve = !!(baseEntry.evolves_to && baseEntry.evolves_to.length
+            const canEvolve = !!(evolveTargetsFor(baseEntry).length
                 && typeof baseEntry.evolve_cost === 'number'
                 && (member.level || 0) >= baseEntry.evolve_cost);
             const canMega = !member.fainted && !!(baseEntry.mega_forms && baseEntry.mega_forms.length) && canMemberMega(member);
@@ -12191,10 +12206,10 @@
             const baseEntry = POKEMON_BY_NAME[member.name];
             if (!baseEntry) return [];
             const options = [];
-            if (baseEntry.evolves_to && baseEntry.evolves_to.length
+            if (evolveTargetsFor(baseEntry).length
                 && typeof baseEntry.evolve_cost === 'number'
                 && (member.level || 0) >= baseEntry.evolve_cost) {
-                baseEntry.evolves_to.forEach(name => options.push({ category: 'evolve', name }));
+                evolveTargetsFor(baseEntry).forEach(name => options.push({ category: 'evolve', name }));
             }
             if (!member.fainted) {
                 if (baseEntry.mega_forms && canMemberMega(member)) baseEntry.mega_forms.forEach(name => options.push({ category: 'mega', name }));
@@ -12238,7 +12253,7 @@
             const have = new Set(eligible.map(o => o.category + '|' + o.name));
             const all = [];
             const add = o => all.push(Object.assign({}, o, { locked: !have.has(o.category + '|' + o.name) }));
-            if (typeof baseEntry.evolve_cost === 'number') (baseEntry.evolves_to || []).forEach(name => add({ category: 'evolve', name })); // Pok\u00e9mon without a Level Die cost (e.g. Kyogre) only change through their Legendary card
+            if (typeof baseEntry.evolve_cost === 'number') evolveTargetsFor(baseEntry).forEach(name => add({ category: 'evolve', name })); // Pok\u00e9mon without a Level Die cost (e.g. Kyogre) only change through their Legendary card
             (baseEntry.mega_forms || []).forEach(name => add({ category: 'mega', name }));
             (baseEntry.gmax_forms || []).forEach(name => add({ category: 'gmax', name }));
             if (baseEntry.legendary_evolve && baseEntry.legendary_evolve.targets) {
@@ -14097,6 +14112,7 @@
             upkeepPersist();
             boardBlimp = null;
             boardBlimpShowDone(false);
+            boardSyncMoveOrigin();
             boardWalkCount(null);
             const me = boardMyPlayer();
             if (me) boardAnnounceRollSettled(me); // the number on screen winds down for everyone
@@ -14118,6 +14134,12 @@
             if (!data || n === null) return { turn: null, regularUsed: false, window: null }; // not persisted: turns aren't running
             if (!data.moveState || data.moveState.turn !== n) data.moveState = { turn: n, regularUsed: false, window: null };
             return data.moveState;
+        }
+        function boardSyncMoveOrigin() { // the board marks the space the Movement window began on (green START) for the whole window
+            if (!boardCtrl || typeof boardCtrl.setMoveOrigin !== 'function') return;
+            let id = null;
+            try { const w = boardMoveGated() ? boardMoveState().window : null; id = (w && w.startId) || null; } catch (err) { /* turns not running */ }
+            boardCtrl.setMoveOrigin(id);
         }
         function boardMoveWindowOpen() { return !!boardMoveState().window; }
         function boardWindowRoute(w) { return Array.isArray(w && w.route) ? w.route : (w && Array.isArray(w.visited) ? w.visited : []); }
@@ -14144,11 +14166,13 @@
             }
             boardBlimp = { cardId: cardId || type };
             boardBlimpShowDone(true);
+            boardSyncMoveOrigin();
         }
         function boardMoveAbort() {
             boardBlimp = null;
             boardBlimpShowDone(false);
             if (boardMoveGated()) { boardMoveState().window = null; upkeepPersist(); }
+            boardSyncMoveOrigin();
         }
         function boardMoveSync() {
             if (!boardMoveGated()) return;
@@ -14265,6 +14289,7 @@
                 st.window = null;
                 if (w.type === 'regular') st.regularUsed = true;
                 upkeepPersist();
+                boardSyncMoveOrigin();
             }
             const me = boardMyPlayer(), sp = me && boardCtrl && boardCtrl.spaceOf ? boardCtrl.spaceOf(me.id) : null;
             const route = w ? boardWindowRoute(w).slice() : [];
@@ -26056,7 +26081,7 @@
                 const body = document.getElementById('game-board-mount');
                 body.innerHTML = '';
                 const players = boardPlayers();
-                const mountOpts = { mode: guest ? 'guest' : 'host', playerId: guest ? myId : (hostPlays ? 'host' : undefined), players, noSample: true, send: boardSend, getPools: guest ? undefined : (cols) => boardPoolsFor(cols, cfg.region, savePokedexTags(getActiveSaveData()), pokedexKeepFossils(getActiveSaveData())), onLanding: boardOnLanding, canMove: boardCanMove, onMoveLocked: showGameToast, onAction: boardOnAction, onPlace: boardOnPlace, onTravel: boardOnTravel, onView: boardOnView, checkpointImages: BOARD_CHECKPOINT_IMAGES, onDraw: boardUpdateStayButton, onWalk: boardWalkCount, onDragState: boardDragState, gateCheck: boardGateCheck, spawnBypass: boardSpawnBypass, onBlocked: boardGateBlocked, tokenImage: boardTokenImages, tokenArt: boardTokenArt, showMarkers: BOARD_SHOW_MARKERS };
+                const mountOpts = { mode: guest ? 'guest' : 'host', playerId: guest ? myId : (hostPlays ? 'host' : undefined), players, noSample: true, send: boardSend, getPools: guest ? undefined : (cols) => boardPoolsFor(cols, cfg.region, savePokedexTags(getActiveSaveData()), pokedexKeepFossils(getActiveSaveData())), onLanding: boardOnLanding, canMove: boardCanMove, onMoveLocked: showGameToast, onAction: boardOnAction, onPlace: boardOnPlace, onTravel: boardOnTravel, onView: boardOnView, checkpointImages: BOARD_CHECKPOINT_IMAGES, onDraw: () => { boardUpdateStayButton(); boardSyncMoveOrigin(); }, onWalk: boardWalkCount, onDragState: boardDragState, gateCheck: boardGateCheck, spawnBypass: boardSpawnBypass, onBlocked: boardGateBlocked, tokenImage: boardTokenImages, tokenArt: boardTokenArt, showMarkers: BOARD_SHOW_MARKERS };
                 if (displayOnly) {
                     Object.assign(mountOpts, { displayOnly: true, showMarkers: false, players: [] });
                     ['onLanding', 'canMove', 'onMoveLocked', 'onAction', 'onPlace', 'onTravel', 'onDraw', 'onWalk', 'onDragState', 'gateCheck', 'spawnBypass', 'onBlocked',
@@ -26317,6 +26342,9 @@
             turnsEndNowFinal();
         }
         function turnsEndNowFinal() {
+            try { // Virtual games: an unfinished encounter does not stay in the Arena after the turn (same as Run Away; a wild Pok\u00e9mon stays face-up on its space)
+                if (isVirtualDecksEnabledForActiveSave() && !battleInProgress && canIEndArenaBattle() && (getBattleSlotMember('attacker') || getBattleSlotMember('defender') || battleWildPokemon)) endBattle({ noOutcome: true });
+            } catch (err) { console.warn('[arena] could not clear the Arena at turn end', err); }
             boardBlimpFinish(); // ending the turn ends a Blimp Ride move too
             boardCloseActionBox(); // whatever is still open in the Actions box is lost with the turn
             if (lobbyState.role === 'guest') boardSend({ type: 'turn-end' });
