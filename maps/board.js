@@ -415,6 +415,7 @@ function draw(){buildModel();let h=(img&&(bgFail||!canBmp))?`<image href="${img}
   else if(s.type==='catch'){const em=o&&o.empty;h+=`<circle cx="${s.x}" cy="${s.y}" r="${R*1.5*CS}" fill="${COL[s.color]||'#999'}" opacity="${em?.25:fo}" stroke="#000" stroke-width="${R*.1}"/>`+
    (em?`<text x="${s.x}" y="${s.y+R*.4}" text-anchor="middle" font-size="${R*1.1}">✕</text>`:o.revealed?(tokUrl(o.form||o.token)?'':`<text x="${s.x}" y="${s.y+R*.3}" text-anchor="middle" font-size="${R*.65}" fill="#fff" stroke="#000" stroke-width="${R*.12}" paint-order="stroke" font-weight="700">${(o.form||o.token).slice(0,7)}</text>`):`<text x="${s.x}" y="${s.y+R*.5}" text-anchor="middle" font-size="${R*1.4}" fill="#fff" stroke="#000" stroke-width="${R*.12}" paint-order="stroke" font-weight="700">?</text>`+(M.peek&&o.token?`<text x="${s.x}" y="${s.y+R*2.5}" text-anchor="middle" font-size="${R*.7}" font-style="italic" fill="#fff" stroke="#000" stroke-width="${R*.15}" paint-order="stroke">${o.token}</text>`:''))+
    (o.boss?`<text x="${s.x+R*1.3*CS}" y="${s.y-R*CS}" font-size="${R*1.2}" fill="#ffd43b" stroke="#000" stroke-width="${R*.08}">★</text>`:'')}}
+ if(moveOrg&&!DISPLAY&&get(moveOrg))h+=originMarks(get(moveOrg));
  for(const s of SP){if(DISPLAY)break;if(s.type!=='catch')continue;const o=M.spaces[s.id];if(!o||!o.revealed||o.empty||!o.token)continue;
   const tn=o.form||o.token,u=tokUrl(tn),rr=R*1.5*CS*TKS;
   if(u)h+=`<g data-tk="${xa(tn)}" style="cursor:pointer"><image href="${xa(u)}" x="${s.x-rr+rr*2*TKX}" y="${s.y-rr-rr*2*TKY}" width="${rr*2}" height="${rr*2}" preserveAspectRatio="xMidYMid meet" pointer-events="all"/></g>`;
@@ -514,14 +515,20 @@ function spaceBox(s,col,sw,dash){const rc=s.type==='city'||s.type==='special',e=
  // Exactly the space's own shape (the rectangle / circle the board-editor outlines); the stroke is centred on that edge.
  return rc?`<rect x="${s.x-e.w/2}" y="${s.y-e.h/2}" width="${e.w}" height="${e.h}" rx="${R*.3}" fill="none" stroke="${col}" stroke-width="${sw}"${d}/>`
   :`<circle cx="${s.x}" cy="${s.y}" r="${R*1.5*CS}" fill="none" stroke="${col}" stroke-width="${sw}"${d}/>`}
-function drawWalk(r,to){const g=$('walkG');if(!g||!drag)return;const o=get(curPos()[drag.p]);let h='';
+// The space the player's Movement window began on (set by the app with setMoveOrigin): a green dashed outline and START, kept for the whole window.
+let moveOrg=null;
+function originMarks(s){if(!s)return'';const rc=s.type==='city'||s.type==='special',hh=rc?dims(s).h/2:R*1.5*CS;
+ return spaceBox(s,'#4ade80',R*.3,true)+`<text x="${s.x}" y="${s.y-hh-R*1.2}" text-anchor="middle" font-size="${R*1.1}" font-weight="700" fill="#4ade80" stroke="#000" stroke-width="${R*.25}" paint-order="stroke" pointer-events="none">START</text>`}
+function drawWalk(r,to){const g=$('walkG');if(!g||!drag)return;const here=get(curPos()[drag.p]),o=get(moveOrg)||here;let h='';
  const rcOf=q=>q.type==='city'||q.type==='special',hw=q=>rcOf(q)?dims(q).w/2:R*1.5*CS,hh=q=>rcOf(q)?dims(q).h/2:R*1.5*CS;
- if(o){h+=spaceBox(o,'#4ade80',R*.3,true);h+=`<text x="${o.x}" y="${o.y-hh(o)-R*1.2}" text-anchor="middle" font-size="${R*1.1}" font-weight="700" fill="#4ade80" stroke="#000" stroke-width="${R*.25}" paint-order="stroke">START</text>`}
  const lp=lockedOf(drag),leg=(r&&r.path&&r.path.length>1)?r.path:null,full=lp.length?(leg?lp.concat(leg.slice(1)):lp):(leg||[]);drag.steps=Math.max(0,full.length-1);drag.full=full.slice();
  const poly=(ids,col)=>`<polyline points="${ids.map(id=>{const q=get(id);return q.x+','+q.y}).join(' ')}" fill="none" stroke="${col}" stroke-width="${R*.5}" stroke-linejoin="round" stroke-linecap="round" opacity=".85"/>`;
  if(lp.length>1)h+=poly(lp,'#7dd3fc');if(leg)h+=poly(leg,'#ffeb3b');
  // an outline on every space of the route (the step count itself is shown by the app, not on each space)
  full.slice(1).forEach((id,i)=>{h+=spaceBox(get(id),i===full.length-2?'#ffeb3b':'#fff',R*.25,false)});
+ // above the path: where this window began (green START), and, if the marker was set down elsewhere and picked up again, a dashed yellow outline there
+ if(here&&o&&here.id!==o.id)h+=spaceBox(here,'#ffeb3b',R*.3,true);
+ h+=originMarks(o);
  const seenC={};
  (drag.cps||[]).forEach((c,i)=>{const q=get(c.id),k=seenC[c.id]=(seenC[c.id]||0)+1,fx=q.x+hw(q)*.8-(k-1)*R*2,fy=q.y+hh(q)*.8,top=i===drag.cps.length-1;
   h+=`<circle cx="${fx}" cy="${fy}" r="${R*.95}" fill="#38bdf8" stroke="${top?'#fff':'#000'}" stroke-width="${R*(top?.25:.15)}"/><text x="${fx}" y="${fy+R*.4}" text-anchor="middle" font-size="${R*1.05}" font-weight="700" fill="#000">⚑${i+1}</text>`});
@@ -647,6 +654,7 @@ return{
  loadBoard:importBoard,
  setShowMarkers(on){opts.showMarkers=on!==false;draw()},
  setImage:setImg,
+ setMoveOrigin(id){const n=id||null;if(n===moveOrg)return;moveOrg=n;draw()}, // the space this player's Movement window began on (null when no window is open)
  setStatus:t=>{$('jm').textContent=t},getStatus:()=>$('jm').textContent,
  spaceColor(id){const s=get(id);return s&&s.color||null}, // the color of a space (null for none)
  handleMessage(m){if(!m)return;if(mode==='host'&&m.type==='board-move')hostMove(m.player,m.to,m.path);else if(mode==='host'&&m.type==='board-stay')stayOnSpace(m.player,m.passed);else if(mode==='host'&&m.type==='board-jump')hostJump(m.player,m.to,!!m.land);else if(mode==='host'&&m.type==='board-encounter')acceptEncounter(m.player);else if(mode==='host'&&m.type==='board-reroll')rerollEncounter(m.player);else if(mode==='host'&&m.type==='board-sethome'){if((pendingHome[m.player]||[]).includes(m.city)){pendingHome[m.player]=[];setHome(m.player,m.city)}}else if(mode==='guest'&&m.type==='board-state'){lastSnapStr=m.snap;draw();if(autoFill&&!initCentered)fillView()}},
