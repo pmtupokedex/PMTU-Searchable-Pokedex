@@ -27340,6 +27340,14 @@
                 if (typeof c.poolList === 'function') { const o = c.poolList.bind(c);
                     c.poolList = (...a) => { const l = o(...a); if (!Array.isArray(l) || !formGroupingOn()) return l;
                         return l.map(n => (formKeyOf(n) && formRep(n) === n) ? (formStickyList[n] = formStickyList[n] || formRandomOf(n)) : n); }; }
+                if (typeof c.radioOffer === 'function') { const o = c.radioOffer.bind(c); // Radio: PKMN March: the board holds group tokens; the player sees forms
+                    c.radioOffer = (p) => { const r = o(p); if (!r || !formGroupingOn()) return r;
+                        const cur = formLandingRoll[p];
+                        const show = n => (formKeyOf(n) && formRep(n) === n) ? ((cur && cur.rep === n) ? cur.form : formRandomOf(n)) : n;
+                        return { original: show(r.original), drawn: (r.drawn || []).map(show) }; }; }
+                if (typeof c.radioKeep === 'function') { const o = c.radioKeep.bind(c);
+                    c.radioKeep = (p, name) => { if (!formGroupingOn() || typeof name !== 'string') return o(p, name);
+                        const rp = formRep(name); if (formKeyOf(name)) formLandingRoll[p] = { rep: rp, form: name, used: false }; return o(p, rp); }; }
                 if (typeof c.setCaught === 'function') { const o = c.setCaught.bind(c);
                     c.setCaught = (names) => o(formGroupingOn() && Array.isArray(names) ? [...new Set(names.map(formRep))] : names); }
             } catch (err) { console.warn('[board] could not wrap the pool methods for form changes', err); }
@@ -27347,9 +27355,24 @@
         function formLandingToken(info) { // a landing shows the group's token: pick its form (kept for the encounter that follows)
             const t = info.token;
             if (!t || !formGroupingOn() || !formKeyOf(t) || formRep(t) !== t) return t;
+            if (info.form && formKeyOf(info.form) && formRep(info.form) === t) { // the board remembers the form it was left in
+                formLandingRoll[info.player] = { rep: t, form: info.form, used: info.kind === 'encounter' };
+                return info.form;
+            }
+            const form = formLandingTokenRoll(info, t);
+            try { if (boardCtrl && typeof boardCtrl.setSpaceForm === 'function' && info.space && info.space.id) boardCtrl.setSpaceForm(info.space.id, t, form); } catch (err) { /* older board.js */ }
+            return form;
+        }
+        function formLandingTokenRoll(info, t) {
             const cached = formLandingRoll[info.player];
-            let form = (cached && cached.rep === t) ? cached.form : formRandomOf(t);
-            if (info.kind === 'encounter') delete formLandingRoll[info.player]; else formLandingRoll[info.player] = { rep: t, form };
+            if (info.kind === 'encounter') { // the encounter shows the form the Catch space (or the Radio pick) showed; otherwise it rolls now
+                const reuse = cached && cached.rep === t && !cached.used;
+                const form = reuse ? cached.form : formRandomOf(t);
+                formLandingRoll[info.player] = { rep: t, form, used: true }; // kept (not reusable) so Radio: PKMN March can offer the same form as the original
+                return form;
+            }
+            const form = formRandomOf(t); // every new landing rolls afresh
+            formLandingRoll[info.player] = { rep: t, form, used: false };
             return form;
         }
         // ---- Choose a form when a form-change Pok\u00e9mon joins the team (caught, or gained from a card) ----
@@ -27365,7 +27388,7 @@
             ov.innerHTML = `<div class="game-confirm-card" role="dialog" aria-label="Choose a Form">
                 <p class="game-confirm-title">Choose a Form</p>
                 <p class="game-confirm-subtext game-form-choose-text"></p>
-                <div class="game-form-choose-list"></div>
+                <div class="game-battle-picker-list game-form-choose-list"></div>
                 <div class="game-save-slot-actions"><button type="button" class="filter-btn" id="game-form-choose-ok">Confirm</button></div></div>`;
             const host = document.getElementById('game-battle-gym-leader-picker-overlay');
             (host && host.parentNode ? host.parentNode : document.body).insertBefore(ov, host || null);
@@ -27375,7 +27398,7 @@
                 const b = e.target.closest('[data-form-name]');
                 if (!b) return;
                 formChooseCur.pick = b.dataset.formName;
-                ov.querySelectorAll('[data-form-name]').forEach(x => x.classList.toggle('include', x === b));
+                ov.querySelectorAll('[data-form-name]').forEach(x => x.classList.toggle('game-picker-item-selected', x === b));
             });
             return ov;
         }
@@ -27387,7 +27410,9 @@
             ov.querySelector('.game-form-choose-text').textContent = 'Choose which form of ' + base + ' joins your team. It keeps that form while it is on your team.';
             ov.querySelector('.game-form-choose-list').innerHTML = formGroupMembers(formChooseCur.name).map(n => {
                 const e = POKEMON_BY_NAME[n] || {};
-                return `<button type="button" class="filter-btn${n === formChooseCur.pick ? ' include' : ''}" data-form-name="${escapeHtml(n)}">${e.src ? `<img src="${escapeHtml(e.src)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span>${escapeHtml(n)}</span></button>`;
+                return `<button type="button" class="game-battle-picker-item${n === formChooseCur.pick ? ' game-picker-item-selected' : ''}" data-form-name="${escapeHtml(n)}">
+                    ${e.src ? `<img class="game-gym-leader-picker-img" src="${escapeHtml(e.src)}" alt="" onerror="this.style.visibility='hidden'">` : ''}
+                    <span class="game-battle-picker-item-name">${escapeHtml(n)}</span></button>`;
             }).join('');
             ov.classList.add('visible');
         }
@@ -27396,6 +27421,7 @@
             formChooseNext();
         }
         function boardOnLanding(info) {
+            if (info && info.kind !== 'encounter' && info.player) delete formLandingRoll[info.player]; // a new visit forgets the last one's roll
             if (info && info.token) info.token = formLandingToken(info);
             if (info.kind === 'encounter') boardEncounter = { spaceId: info.space.id, playerId: info.player, name: info.token, uid: null };
             if (info.player === (getMyLobbyPlayerId() || 'host')) { boardDeliverLanding(info); return; }
@@ -28714,14 +28740,14 @@
             ov.innerHTML = `<div class="game-confirm-card" role="dialog" aria-label="Fossil Discovery">
                 <p class="game-confirm-title">Fossil Discovery</p>
                 <p class="game-confirm-subtext game-fossil-pick-text"></p>
-                <div class="game-form-choose-list game-fossil-pick-list"></div>
+                <div class="game-battle-picker-list game-form-choose-list game-fossil-pick-list"></div>
                 <div class="game-save-slot-actions"><button type="button" class="filter-btn" id="game-fossil-pick-ok">Confirm</button><button type="button" class="filter-btn exclude" id="game-fossil-pick-cancel">Cancel</button></div></div>`;
             const host = document.getElementById('game-battle-gym-leader-picker-overlay');
             (host && host.parentNode ? host.parentNode : document.body).insertBefore(ov, host || null);
             ov.addEventListener('click', (e) => {
                 if (e.target === ov || e.target.closest('#game-fossil-pick-cancel')) { ov.classList.remove('visible'); return; }
                 const b = e.target.closest('[data-fossil-name]');
-                if (b) { ov.dataset.pick = b.dataset.fossilName; ov.querySelectorAll('[data-fossil-name]').forEach(x => x.classList.toggle('include', x === b)); return; }
+                if (b) { ov.dataset.pick = b.dataset.fossilName; ov.querySelectorAll('[data-fossil-name]').forEach(x => x.classList.toggle('game-picker-item-selected', x === b)); return; }
                 if (e.target.closest('#game-fossil-pick-ok')) {
                     const name = ov.dataset.pick;
                     if (!name) { ov.classList.remove('visible'); return; } // the "none left" message: just close it
@@ -28750,7 +28776,7 @@
                 } else {
                     text.textContent = 'Choose a Fossil Pok\u00e9mon. It leaves the pool once you pick it.';
                     cancelBtn.style.display = ''; okBtn.textContent = 'Confirm';
-                    list.innerHTML = names.map(n => { const e = POKEMON_BY_NAME[n] || {}; return `<button type="button" class="filter-btn" data-fossil-name="${escapeHtml(n)}">${e.src ? `<img src="${escapeHtml(e.src)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span>${escapeHtml(n)}</span></button>`; }).join('');
+                    list.innerHTML = names.map(n => { const e = POKEMON_BY_NAME[n] || {}; return `<button type="button" class="game-battle-picker-item" data-fossil-name="${escapeHtml(n)}">${e.src ? `<img class="game-gym-leader-picker-img" src="${escapeHtml(e.src)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="game-battle-picker-item-name">${escapeHtml(n)}</span></button>`; }).join('');
                 }
                 ov.classList.add('visible');
             });
