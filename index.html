@@ -829,6 +829,7 @@
                             <p class="game-save-slot-meta"></p>
                             <div class="game-save-slot-actions">
                                 <button class="filter-btn game-load-btn" data-slot="0">Load</button>
+                                <button class="filter-btn game-options-btn" data-slot="0">Options</button>
                                 <button class="filter-btn game-delete-btn" data-slot="0">Delete</button>
                             </div>
                         </div>
@@ -937,6 +938,7 @@
                             <p class="game-save-slot-meta"></p>
                             <div class="game-save-slot-actions">
                                 <button class="filter-btn game-load-btn" data-slot="1">Load</button>
+                                <button class="filter-btn game-options-btn" data-slot="1">Options</button>
                                 <button class="filter-btn game-delete-btn" data-slot="1">Delete</button>
                             </div>
                         </div>
@@ -1045,6 +1047,7 @@
                             <p class="game-save-slot-meta"></p>
                             <div class="game-save-slot-actions">
                                 <button class="filter-btn game-load-btn" data-slot="2">Load</button>
+                                <button class="filter-btn game-options-btn" data-slot="2">Options</button>
                                 <button class="filter-btn game-delete-btn" data-slot="2">Delete</button>
                             </div>
                         </div>
@@ -1155,6 +1158,7 @@
                             <div class="game-save-slot-actions">
                                 <button class="filter-btn game-overflow-resolve-btn">Keep This Game</button>
                                 <button class="filter-btn game-load-btn" data-slot="3">Load</button>
+                                <button class="filter-btn game-options-btn" data-slot="3">Options</button>
                                 <button class="filter-btn game-delete-btn" data-slot="3">Discard</button>
                             </div>
                         </div>
@@ -3923,6 +3927,15 @@
             const names = sel.tags.map(pokedexLabelFor).join(', ');
             return `${names} \u2014 ${pokedexCount(sel.tags)} Pok\u00e9mon`;
         }
+        function pokedexStateLines(sel) { // the Fossil and outside-Evolution switches, for the lines under the Pok\u00e9mon count
+            const has = !!(sel && sel.tags && sel.tags.length);
+            const tags = has ? sel.tags : POKEDEX_GEN_TAGS;
+            const lines = [];
+            if (pokedexHasFossils(tags)) lines.push('Fossils in Wild Pool: ' + ((sel && sel.keepFossils === false) ? 'Yes' : 'No'));
+            const allGens = !has || (sel.kind === 'gen' && POKEDEX_GEN_TAGS.every(t => sel.tags.includes(t)));
+            if (!allGens) lines.push('Outside Evolutions: ' + ((sel && sel.allowOutsideEvolutions === true) ? 'Yes' : 'No'));
+            return lines;
+        }
         const POKEDEX_MIN_POOL = 150;
         let pokedexWarned = false;
         let pokedexPickSlot = null, pokedexPick = { kind: null, tags: [] };
@@ -3944,7 +3957,41 @@
         function refreshPokedexField(slot) {
             const form = document.querySelector(`.game-save-new-form[data-slot="${slot}"]`);
             const out = form && form.querySelector('.game-pokedex-result');
-            if (out) out.textContent = pokedexSummaryText(pokedexNewSel[slot]);
+            if (out) out.innerHTML = [escapeHtml(pokedexSummaryText(pokedexNewSel[slot]))].concat(pokedexStateLines(pokedexNewSel[slot]).map(escapeHtml)).map(t => `<div>${t}</div>`).join('');
+        }
+        function openSaveOptionsOverlay(slot) { // read-only look at the options a save was created with
+            const sv = gameSaves[slot];
+            if (!sv) return;
+            let ov = document.getElementById('game-save-options-overlay');
+            if (!ov) {
+                ov = document.createElement('div');
+                ov.id = 'game-save-options-overlay';
+                const host = document.getElementById('game-battle-gym-leader-picker-overlay');
+                (host && host.parentNode ? host.parentNode : document.body).insertBefore(ov, host || null);
+                ov.addEventListener('click', e => { if (e.target === ov || e.target.closest('#game-save-options-close')) ov.classList.remove('visible'); });
+            }
+            const label = (sel, val) => { const o = [...document.querySelectorAll(sel + ' option')].find(x => x.value === val); return o ? o.textContent.trim() : (val == null || val === '' ? '\u2014' : String(val)); };
+            const yn = v => v ? 'Yes' : 'No';
+            const pm = playModeRules(sv);
+            const dex = sv.pokedex || null;
+            const rows = [
+                ['Save Name', sv.name],
+                ['Region', label('.game-new-region-select', sv.region)],
+                ['Game Length', label('.game-new-length-select', sv.gameLength)],
+                ['Type Effectiveness Rule', label('.game-new-type-rule-select', sv.typeEffectivenessRule)],
+                ['Hit Points Rule', label('.game-new-hp-rule-select', sv.hpRule)],
+                ['How Will You Be Playing?', label('.game-new-play-mode-select', pm.playMode)],
+                ['Use Pok\u00e9 Coins?', yn(sv.pokeCoinsEnabled)],
+                ['Use Nature Cards?', yn(sv.naturesEnabled)],
+                ['Use Trainer Cards?', yn(sv.trainerCardsEnabled)],
+                ['Use Tiered TM Decks?', yn(pm.tieredTMDecksEnabled)],
+                ['Pok\u00e9dex', dex ? [pokedexSummaryText(dex)].concat(pokedexStateLines(dex)).join('\n') : 'Regional Pok\u00e9dex of the map (older save)'],
+            ];
+            ov.innerHTML = `<div class="game-confirm-card" role="dialog" aria-label="Save Options">
+                <p class="game-confirm-title">Save Options</p>
+                <div class="game-save-options-list">${rows.map(([k, v]) => `<div class="game-save-options-row"><span class="game-save-options-key">${escapeHtml(k)}</span><span class="game-save-options-val">${escapeHtml(v == null ? '' : String(v)).replace(/\n/g, '<br>')}</span></div>`).join('')}</div>
+                <div class="game-save-slot-actions"><button type="button" class="filter-btn" id="game-save-options-close">Close</button></div></div>`;
+            ov.classList.add('visible');
         }
         function buildPokedexOverlay() {
             let ov = document.getElementById('game-pokedex-overlay');
@@ -14139,7 +14186,9 @@
             if (!boardCtrl || typeof boardCtrl.setMoveOrigin !== 'function') return;
             let id = null;
             try { const w = boardMoveGated() ? boardMoveState().window : null; id = (w && w.startId) || null; } catch (err) { /* turns not running */ }
-            boardCtrl.setMoveOrigin(id);
+            let route = [];
+            try { const w = boardMoveGated() ? boardMoveState().window : null; route = w ? boardWindowRoute(w).slice() : []; } catch (err) { /* none */ }
+            boardCtrl.setMoveOrigin(id, id ? route : []);
         }
         function boardMoveWindowOpen() { return !!boardMoveState().window; }
         function boardWindowRoute(w) { return Array.isArray(w && w.route) ? w.route : (w && Array.isArray(w.visited) ? w.visited : []); }
@@ -26311,6 +26360,11 @@
             if (!turnView) return;
             if (!turnsCanEnd()) { showGameToast('It\u2019s ' + (turnView.curName || 'another player') + '\u2019s turn.'); return; }
             { const hold = turnsHoldReason(); if (hold) { showGameToast(hold); return; } }
+            if (battleInProgress) { // a Battle is still running: the turn can't end yet
+                boardFrontierAfter = null;
+                boardFrontierShow('You can\u2019t end your turn in the middle of a Battle!', 'Finish or forfeit the Battle, and then you can end your turn.', '<button class="filter-btn include game-frontier-ok-btn" type="button">Okay</button>');
+                return;
+            }
             if (boardHandLimitCheck()) return; // over the hand limit: discard first, then the turn ends
             const mine = turnView.cur && turnView.cur === (getMyLobbyPlayerId() || 'host');
             boardAskJump({
@@ -27417,7 +27471,7 @@
             ov.innerHTML = `<div class="game-confirm-card" role="dialog" aria-label="Choose a Form">
                 <p class="game-confirm-title">Choose a Form</p>
                 <p class="game-confirm-subtext game-form-choose-text"></p>
-                <div class="game-battle-picker-list game-form-choose-list"></div>
+                <div class="game-battle-picker-list game-form-choose-list" style="grid-template-columns:1fr;max-height:none;overflow:visible"></div>
                 <div class="game-save-slot-actions"><button type="button" class="filter-btn" id="game-form-choose-ok">Confirm</button></div></div>`;
             const host = document.getElementById('game-battle-gym-leader-picker-overlay');
             (host && host.parentNode ? host.parentNode : document.body).insertBefore(ov, host || null);
@@ -27440,7 +27494,7 @@
             ov.querySelector('.game-form-choose-list').innerHTML = formGroupMembers(formChooseCur.name).map(n => {
                 const e = POKEMON_BY_NAME[n] || {};
                 return `<button type="button" class="game-battle-picker-item${n === formChooseCur.pick ? ' game-picker-item-selected' : ''}" data-form-name="${escapeHtml(n)}">
-                    ${e.src ? `<img class="game-gym-leader-picker-img" src="${escapeHtml(e.src)}" alt="" onerror="this.style.visibility='hidden'">` : ''}
+                    ${e.src ? `<img class="game-gym-leader-picker-img" style="width:250px;max-width:100%;height:auto;aspect-ratio:1/1;object-fit:contain" src="${escapeHtml(e.src)}" alt="" onerror="this.style.visibility='hidden'">` : ''}
                     <span class="game-battle-picker-item-name">${escapeHtml(n)}</span></button>`;
             }).join('');
             ov.classList.add('visible');
@@ -28769,7 +28823,7 @@
             ov.innerHTML = `<div class="game-confirm-card" role="dialog" aria-label="Fossil Discovery">
                 <p class="game-confirm-title">Fossil Discovery</p>
                 <p class="game-confirm-subtext game-fossil-pick-text"></p>
-                <div class="game-battle-picker-list game-form-choose-list game-fossil-pick-list"></div>
+                <div class="game-battle-picker-list game-form-choose-list game-fossil-pick-list" style="grid-template-columns:1fr;max-height:none;overflow:visible"></div>
                 <div class="game-save-slot-actions"><button type="button" class="filter-btn" id="game-fossil-pick-ok">Confirm</button><button type="button" class="filter-btn exclude" id="game-fossil-pick-cancel">Cancel</button></div></div>`;
             const host = document.getElementById('game-battle-gym-leader-picker-overlay');
             (host && host.parentNode ? host.parentNode : document.body).insertBefore(ov, host || null);
@@ -28805,7 +28859,7 @@
                 } else {
                     text.textContent = 'Choose a Fossil Pok\u00e9mon. It leaves the pool once you pick it.';
                     cancelBtn.style.display = ''; okBtn.textContent = 'Confirm';
-                    list.innerHTML = names.map(n => { const e = POKEMON_BY_NAME[n] || {}; return `<button type="button" class="game-battle-picker-item" data-fossil-name="${escapeHtml(n)}">${e.src ? `<img class="game-gym-leader-picker-img" src="${escapeHtml(e.src)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="game-battle-picker-item-name">${escapeHtml(n)}</span></button>`; }).join('');
+                    list.innerHTML = names.map(n => { const e = POKEMON_BY_NAME[n] || {}; return `<button type="button" class="game-battle-picker-item" data-fossil-name="${escapeHtml(n)}">${e.src ? `<img class="game-gym-leader-picker-img" style="width:250px;max-width:100%;height:auto;aspect-ratio:1/1;object-fit:contain" src="${escapeHtml(e.src)}" alt="" onerror="this.style.visibility='hidden'">` : ''}<span class="game-battle-picker-item-name">${escapeHtml(n)}</span></button>`; }).join('');
                 }
                 ov.classList.add('visible');
             });
@@ -31810,6 +31864,9 @@
                 loadGuestSave(guestLoadBtn.dataset.guestId);
                 return;
             }
+
+            const optionsBtn = e.target.closest('.game-options-btn');
+            if (optionsBtn) { openSaveOptionsOverlay(Number(optionsBtn.dataset.slot)); return; }
 
             const deleteBtn = e.target.closest('.game-delete-btn');
             if (deleteBtn) {
