@@ -5124,7 +5124,8 @@
             const replaceBannerImg = document.getElementById('game-team-replace-banner-img');
             if (replaceBannerImg) {
                 if (teamReplacePendingMember && teamReplacePendingMember.src) {
-                    replaceBannerImg.src = teamReplacePendingMember.src;
+                    const rm = teamReplacePendingMember;
+                    replaceBannerImg.src = (rm.shiny && hasShinyForm(rm.shinysrc)) ? rm.shinysrc : rm.src;
                     replaceBannerImg.alt = teamReplacePendingMember.name || '';
                     replaceBannerImg.classList.add('visible');
                 } else {
@@ -5145,6 +5146,8 @@
                 } else if (teamStatusPick && teamStatusPick.guided) {
                     const sg = teamStatusPick.guided;
                     sendToBattleBannerText.textContent = 'Status Heal (d4: ' + sg.rolled + ') \u2014 tap ' + (sg.left === 1 ? 'a Pok\u00e9mon' : 'up to ' + sg.left + ' Pok\u00e9mon') + ' to remove a Status Condition, or tap Cancel to stop.';
+                } else if (teamRevivePick && teamRevivePick.center) {
+                    sendToBattleBannerText.textContent = 'Pok\u00e9mon Center \u2014 tap ' + (teamRevivePick.left === 1 ? 'a Fainted Pok\u00e9mon' : 'up to ' + teamRevivePick.left + ' Fainted Pok\u00e9mon') + ' to Revive.';
                 } else if (teamRevivePick && teamRevivePick.guided) {
                     sendToBattleBannerText.textContent = 'Revival \u2014 tap a Fainted Pok\u00e9mon on your team to Revive. Only one per Battle; Cancel keeps it for later.';
                 } else if (teamStatusPick) {
@@ -5580,6 +5583,7 @@
             if (teamRevivePick) { // Cancel on the post-blackout Revive pick (or Lemonade's, or a Revive card's)
                 const pk = teamRevivePick;
                 clearTeamRevivePick();
+                if (pk.center) { boardCenterFinish(); return; } // Pok\u00e9mon Center: stopping early keeps whatever was revived
                 if (pk.guided) { guidedOp('revskip', pk.guided.slot); return; } // Revival: nothing revived, so it isn't used up
                 if (pk.card && pk.done > 0) { cardEffectDone(pk.card); showGameToast(((CARDS_BY_ID[pk.card] || {}).name || 'Revive') + ': revived ' + pk.done + ' Pok\u00e9mon.'); } // stopping early still uses the card; with none revived it is kept
                 return;
@@ -26235,7 +26239,7 @@
         }
         function turnsPublicView() { return lobbyState.role === 'host' && turnAuth ? turnsBuildView() : null; }
         function boardCloseActionBox() {
-            boardCenterSession = null;
+            if (!(teamRevivePick && teamRevivePick.center)) boardCenterSession = null;
             try { if (boardCtrl) boardCtrl.hideAction(); } catch (e) { /* nothing showing */ }
         }
         function turnsApplyView(view, announce, coin, fresh) {
@@ -26977,6 +26981,12 @@
             const name = getBattleMemberDisplay(member).name || 'Pokémon';
             pick.left--;
             pick.done = (pick.done || 0) + 1;
+            if (pick.center) { // Pok\u00e9mon Center: the same Team Tracker pick as the post-blackout revive
+                if (boardCenterSession) { boardCenterSession.revived.push(name); boardCenterSession.left = pick.left; }
+                if (pick.left <= 0 || !boardTeamIndexes(x => x.fainted).length) { clearTeamRevivePick(); boardCenterFinish(); }
+                else { showGameToast(name + ' was revived. Choose up to ' + pick.left + ' more, or tap Cancel to stop.'); renderTeamGrid(); }
+                return;
+            }
             if (pick.guided) { // Revival (Move Effect): one Pok\u00e9mon, once per Battle for this team
                 const gs = pick.guided;
                 clearTeamRevivePick();
@@ -28628,9 +28638,20 @@
             const fainted = boardTeamIndexes(m => m.fainted);
             if (fainted.length && ses.left > 0 && fainted.length <= ses.left) fainted.forEach(boardCenterRevive); // room for all of them
             else if (fainted.length && ses.left > 0) {
-                const buttons = fainted.map(i => ({ id: 'pcrev:' + i, label: getBattleMemberDisplay(getTeamSlotMember(i)).name || 'Pok\u00e9mon' }));
-                buttons.push({ id: 'pcdone', label: 'Done' });
-                if (boardCtrl) boardCtrl.showAction({ text: 'Pok\u00e9mon Center \u2014 choose a Pok\u00e9mon to revive (' + ses.left + ' left)', buttons, info: ses.info });
+                if (teamRevivePick || teamStatusPick || teamReplacePendingMember || teamReleaseModeActive || teamSendToBattleModeActive || handAttachPendingCardId || isTradeNegotiationActive()) {
+                    showGameToast('Finish what you are doing in Team Tracker first.');
+                    boardCenterFinish();
+                    return;
+                }
+                try { if (boardCtrl) boardCtrl.hideAction(); } catch (e) { /* nothing showing */ }
+                openGamePanel();
+                setGameScreen('team');
+                teamRevivePick = { left: ses.left, done: 0, center: true };
+                teamSendToBattleModeActive = true;
+                teamSendToBattleTargetSlot = null;
+                teamSendToBattleFaintSlot = null;
+                teamSendToBattleNote = null;
+                renderTeamGrid();
                 return;
             }
             boardCenterFinish();
@@ -36060,11 +36081,13 @@
             (breakdown.strengthBonuses || []).forEach(b => strengthPieces.push({ amount: b.bonus, label: b.label }));
             if (breakdown.penalty) strengthPieces.push({ amount: -breakdown.penalty.amount, label: breakdown.penalty.name });
             (breakdown.strengthLastBonuses || []).forEach(b => strengthPieces.push({ amount: b.bonus, label: b.label }));
+            const strengthLines = []; // everything that adds up to the Attack Strength sits in one thin outline
             if (strengthPieces.reduce((n, x) => n + x.amount, 0) === breakdown.attackStrength) {
-                strengthPieces.forEach((x, i) => { if (i === 0 || x.amount) lines.push(battleCalcLine(lines.length === 0 ? '' : (x.amount < 0 ? '\u2212' : '+'), x.label, Math.abs(x.amount))); });
+                strengthPieces.forEach((x, i) => { if (i === 0 || x.amount) strengthLines.push(battleCalcLine(strengthLines.length === 0 ? '' : (x.amount < 0 ? '\u2212' : '+'), x.label, Math.abs(x.amount))); });
             } else {
-                lines.push(battleCalcLine('', 'Strength', breakdown.attackStrength));
+                strengthLines.push(battleCalcLine('', 'Strength', breakdown.attackStrength));
             }
+            lines.push('<div class="gbd-strength" title="Attack Strength">' + strengthLines.join('') + '</div>');
             add(breakdown.level, 'Level');
             if (breakdown.matchup) {
                 const label = breakdown.matchup.label.toLowerCase().replace(/(^|[\s-])(\w)/g, (m, sep, ch) => sep + ch.toUpperCase());
