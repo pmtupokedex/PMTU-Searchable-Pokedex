@@ -5440,6 +5440,7 @@
                 if (outgoing.natureCardId) discardUnattachedCard(outgoing.natureCardId);
             }
             data.team.members[index] = teamReplacePendingMember;
+            trainerEvent('replace');
             fireOwedTeamDraws(teamReplacePendingMember);
             settleSpawnNature(teamReplacePendingMember, index);
             teamReplacePendingMember = null;
@@ -6419,9 +6420,17 @@
                 have: (ms, c) => ms.filter(m => getBattleMemberTypes(m).some(t => c.affinityTypes.includes(t))).length },
             'trainer-ethan': { label: 'Pok\u00e9mon at the required Level', need: c => trainerTargetValue(c, 'pokemon', 0, 2),
                 have: (ms, c) => { const lv = trainerTargetValue(c, 'level', 1, 7); return ms.filter(m => getBattleMemberTotalLevel(m) >= lv).length; } },
+            'trainer-calem': { label: 'Level goal met (Mega-capable at Lv 8, or two at Lv 7)', need: () => 1,
+                have: ms => trainerLevelGoal(ms, 'evocanmega') ? 1 : 0 },
+            'trainer-gloria': { label: 'Level goal met (Gigantamax-capable at Lv 8, or two at Lv 7)', need: () => 1,
+                have: ms => trainerLevelGoal(ms, 'evocangmax') ? 1 : 0 },
             'trainer-blue': { label: 'Badge Points (enough for the Elite Four)', need: () => (GAME_LENGTH_STAGE_THRESHOLDS[boardCurrentGameLength()] || GAME_LENGTH_STAGE_THRESHOLDS.medium).end.points,
                 have: (ms, c, d) => computeBadgePoints(d) },
         };
+        function trainerLevelGoal(ms, tag) {
+            const capable = ms.some(m => { const e = POKEMON_BY_NAME[m.name]; return e && (e.tags || []).includes(tag) && getBattleMemberTotalLevel(m) >= 8; });
+            return capable || ms.filter(m => getBattleMemberTotalLevel(m) >= 7).length >= 2;
+        }
         function trainerStandingProgress(card) {
             const reg = TRAINER_STANDING[card.id];
             if (!reg) return null;
@@ -6448,7 +6457,11 @@
                     if (n > st.badgesSeen) { if (st.charges < 1) st.charges = 1; st.badgesSeen = n; changed = true; }
                     else if (n < st.badgesSeen) { st.badgesSeen = n; changed = true; }
                 }
-                if (!st.bonusUnlocked && card.challenge.kind === 'standing') {
+                if (card.id === 'trainer-harmony' && !st.bonusUnlocked) {
+                    const n = trainerEvoDiff();
+                    if (n > 0) { st.count += n; changed = true; if (st.count >= trainerCounterTarget(card)) { st.bonusUnlocked = true; unlocked = true; } }
+                }
+                if (!st.bonusUnlocked && (card.challenge.kind === 'standing' || TRAINER_STANDING[card.id])) {
                     const p = trainerStandingProgress(card);
                     if (p && p.have >= p.need) { st.bonusUnlocked = true; changed = true; unlocked = true; }
                 }
@@ -6541,6 +6554,20 @@
             'trainer-lucas': Object.assign({ note: 'Completes when you earn the Villain Badge.' }, TRAINER_VILLAIN_CHECK),
             'trainer-rosa': Object.assign({ note: 'Completes when you earn the Villain Badge.' }, TRAINER_VILLAIN_CHECK),
             'trainer-hugh': Object.assign({ note: 'Completes when you earn the Villain Badge.' }, TRAINER_VILLAIN_CHECK),
+            'trainer-elio': { event: 'wild-defeat', note: 'Counted when a wild Pok\u00e9mon is defeated by your Pok\u00e9mon in Battle (caught or not).' },
+            'trainer-cheren': { event: 'defeat-higher', note: 'Counted when your Pok\u00e9mon defeats a Pok\u00e9mon of a higher Level.' },
+            'trainer-paxton': { event: 'defeat-higher', note: 'Counted when your Pok\u00e9mon defeats a Pok\u00e9mon of a higher Level.' },
+            'trainer-nate': { event: 'foe-faced', note: 'Counted once for each Pok\u00e9mon you face whose Type matches your Type Affinity (Type changes count).' },
+            'trainer-juliana': { event: 'move-used', note: 'Counted on the first Attack Roll of a Round when the Move matches your Pok\u00e9mon\u2019s Type.',
+                test: ctx => !!ctx.member && !!ctx.moveType && getBattleMemberTypes(ctx.member).includes(String(ctx.moveType).toLowerCase()) },
+            'trainer-hilbert': { event: 'gym-win', note: 'Counted when you earn a Gym Badge after your starter locked in a Move or rolled in that Gym Battle.', test: ctx => !!ctx.starter },
+            'trainer-barry': { event: 'effect-avoided', note: 'Counted once per Round when Protection, Priority or an Immunity keeps an effect of the opponent\u2019s Move off (or holds it back from) your Pok\u00e9mon.' },
+            'trainer-rei': { event: 'gym-win', note: 'Counted when you earn a Gym Badge after using your Trainer Ability in that Gym Battle.', test: ctx => !!ctx.ability },
+            'trainer-akari': { event: 'replace', note: 'Counted when a newly-obtained or traded Pok\u00e9mon replaces one on your team.' },
+            'trainer-harmony': { note: 'Counted automatically for every Evolution, Mega Evolution and Dynamax / Gigantamax.' },
+            'trainer-bianca': { note: 'Counted when you catch a Pok\u00e9mon whose printed Types match; each Type needs a different Pok\u00e9mon.' },
+            'trainer-n': { note: 'Completes when a Legendary Pok\u00e9mon joins your team by a Catch.' },
+            'trainer-serena': { note: 'Counted when you play an Item card from your hand; resets when your turn ends.' },
             'trainer-red': { note: 'Detected in a lobby (the host tracks who earned each Tier first). Tick it yourself in a solo game.',
                 check: (card, d) => { if (lobbyState.role === null) return false; const me = trainerMyOwnerId(), first = lobbyState.tierFirst || {}; return trainerCollectedTiers(d).some(t => t >= 5 && first[t] === me); } },
             'trainer-wally': { event: 'pvp-win', note: 'Completes when you win a Battle against another player after earning a Tier 3+ Badge.',
@@ -6561,6 +6588,154 @@
             else return;
             trainerStateChanged(unlocked);
         }
+        var trainerEvoSig = null, trainerEvoSigFor = null;
+        function trainerEvoDiff() { // Harmony: every Evolution, Mega Evolution and Dynamax / Gigantamax counts
+            const d = getActiveSaveData();
+            const forKey = String(activeSaveSlot) + '|' + String(activeGuestSaveId);
+            const next = {}; let n = 0;
+            ((d && d.team && d.team.members) || []).filter(Boolean).forEach(m => {
+                const uid = ensureMemberUid(m);
+                const sig = { name: m.name, fo: m.formOverride || null, dyn: !!m.dynamaxed };
+                next[uid] = sig;
+                const o = (trainerEvoSig && trainerEvoSigFor === forKey) ? trainerEvoSig[uid] : null;
+                if (o) { if (o.name !== sig.name) n++; if (!o.fo && sig.fo) n++; if (!o.dyn && sig.dyn) n++; }
+            });
+            trainerEvoSig = next; trainerEvoSigFor = forKey;
+            return n;
+        }
+        function trainerBump(by) {
+            const card = getMyTrainerCard();
+            if (!card || isActiveSaveReadOnly() || card.challenge.kind !== 'count') return;
+            const st = getTrainerState();
+            if (st.bonusUnlocked) return;
+            st.count += by;
+            const un = st.count >= trainerCounterTarget(card);
+            if (un) st.bonusUnlocked = true;
+            trainerStateChanged(un);
+        }
+        function trainerItemPlayed(cardId) { // Serena: 5 Item cards from your hand in one turn
+            const card = getMyTrainerCard();
+            const c = CARDS_BY_ID[cardId];
+            if (!card || card.id !== 'trainer-serena' || !c || c.cardType !== 'Item') return;
+            trainerBump(1);
+        }
+        function trainerTurnEnded() { // Serena's count is per turn
+            const card = getMyTrainerCard();
+            if (!card || card.id !== 'trainer-serena' || isActiveSaveReadOnly()) return;
+            const st = getTrainerState();
+            if (st.bonusUnlocked || !st.count) return;
+            st.count = 0;
+            trainerStateChanged(false);
+        }
+        function trainerMaxTypeMatching(sets, types) { // how many different Affinity Types can each be matched to a different caught Pok\u00e9mon
+            const owner = new Array(sets.length).fill(null); // pokemon index -> type
+            const tryType = (t, seen) => {
+                for (let i = 0; i < sets.length; i++) {
+                    if (!sets[i].includes(t) || seen.has(i)) continue;
+                    seen.add(i);
+                    if (owner[i] === null || tryType(owner[i], seen)) { owner[i] = t; return true; }
+                }
+                return false;
+            };
+            let n = 0;
+            types.forEach(t => { if (tryType(t, new Set())) n++; });
+            return n;
+        }
+        function trainerNoteCaught(member) { // Bianca (printed Types), N (Legendary)
+            try {
+                const card = getMyTrainerCard();
+                if (!card || !member || isActiveSaveReadOnly()) return;
+                const st = getTrainerState();
+                if (st.bonusUnlocked) return;
+                const e = POKEMON_BY_NAME[member.name];
+                if (!e) return;
+                let unlocked = false, changed = false;
+                if (card.id === 'trainer-n' && (e.tags || []).includes('legendary')) { st.done = true; st.bonusUnlocked = true; unlocked = true; changed = true; }
+                if (card.id === 'trainer-bianca') {
+                    const printed = (Array.isArray(e.types) ? e.types : []).map(t => String(t).toLowerCase().trim()).filter(t => card.affinityTypes.includes(t));
+                    if (printed.length) {
+                        if (!Array.isArray(st.caughtTypes)) st.caughtTypes = [];
+                        st.caughtTypes.push(printed);
+                        st.count = trainerMaxTypeMatching(st.caughtTypes, card.affinityTypes);
+                        changed = true;
+                        if (st.count >= trainerCounterTarget(card)) { st.bonusUnlocked = true; unlocked = true; }
+                    }
+                }
+                if (changed) trainerStateChanged(unlocked);
+            } catch (err) { console.warn('Trainer Card catch check failed:', err); }
+        }
+        var trainerLedger = { id: null, seen: new Set(), gym: {} };
+        function trainerGymLeaderOf(member) {
+            const lead = member && member.gymLeaderId ? GYM_LEADERS_BY_ID[member.gymLeaderId] : null;
+            return lead && lead.category === 'gym-leader' ? member.gymLeaderId : null;
+        }
+        function trainerNoteAbilityUsed() { // called by the Trainer Ability code when it is used in a Battle (Rei)
+            try {
+                const me = trainerMyOwnerId();
+                ['attacker', 'defender'].forEach(slot => {
+                    if (getBattleSlotOwnerId(slot) !== me) return;
+                    const id = trainerGymLeaderOf(getBattleSlotMember(getBattleOpposingSlotName(slot)));
+                    if (id) (trainerLedger.gym[id] || (trainerLedger.gym[id] = {})).ability = true;
+                });
+            } catch (err) { console.warn(err); }
+        }
+        function trainerGymWon(leaderId) { // the Gym Badge was earned: the Gym Battle was won
+            const leader = GYM_LEADERS_BY_ID[leaderId];
+            if (!leader || leader.category !== 'gym-leader') return;
+            const g = trainerLedger.gym[leaderId] || {};
+            delete trainerLedger.gym[leaderId];
+            trainerEvent('gym-win', { starter: !!g.starter, ability: !!g.ability });
+        }
+        function trainerBattleScan() {
+            try {
+                const card = getMyTrainerCard();
+                if (!card || isActiveSaveReadOnly() || !battleInProgress) return;
+                const auto = TRAINER_AUTO[card.id];
+                if (!auto) return;
+                const me = trainerMyOwnerId();
+                const rec = getBattleRecordStore();
+                if (!me || !rec) return;
+                if (rec.id !== trainerLedger.id) { trainerLedger.id = rec.id; trainerLedger.seen = new Set(); }
+                const seen = trainerLedger.seen;
+                (rec.faints || []).forEach(f => { // Defeats credited to me
+                    if (!f.d || f.d.indexOf(me + '|') !== 0) return;
+                    const key = 'f:' + f.r + ':' + f.o + '|' + f.u;
+                    if (seen.has(key)) return;
+                    seen.add(key);
+                    if (auto.event === 'wild-defeat' && f.w) trainerEvent('wild-defeat', f);
+                    else if (auto.event === 'defeat-higher' && Number.isFinite(f.lv) && Number.isFinite(f.clv) && f.lv > f.clv) trainerEvent('defeat-higher', f);
+                });
+                ['attacker', 'defender'].forEach(slot => {
+                    if (getBattleSlotOwnerId(slot) !== me) return;
+                    const mineM = getBattleSlotMember(slot), opp = getBattleSlotMember(getBattleOpposingSlotName(slot));
+                    if (!mineM || !opp) return;
+                    if (auto.event === 'foe-faced') { // once per Pok\u00e9mon faced; a Type change (Tera, Transform) counts when it happens
+                        const key = 'n:' + (opp.uid || opp.name) + ':' + (getBattleSlotOwnerId(getBattleOpposingSlotName(slot)) || '');
+                        if (!seen.has(key) && getBattleMemberTypes(opp).some(t => card.affinityTypes.includes(t))) { seen.add(key); trainerEvent('foe-faced', { member: opp }); }
+                    }
+                    if (auto.event === 'effect-avoided') { // Barry: the opponent's Move had an effect aimed at me, and Protection, Priority or an Immunity kept it off (or held it back)
+                        const oppSlot = getBattleOpposingSlotName(slot), oppMove = battleCalcMoveName[oppSlot];
+                        const bothRolled = ['attacker', 'defender'].every(x => battleDiceResults[x] && battleDiceResults[x].attack && battleDiceResults[x].attack.length);
+                        const key = 'b:' + rec.round + ':' + slot;
+                        if (oppMove && bothRolled && !seen.has(key)) {
+                            const aimed = battleLayer0Effects(oppSlot).some(e => { const def = EFFECTS_DATA && EFFECTS_DATA.effects && EFFECTS_DATA.effects[e.id]; return def && def.side === 'opponent'; });
+                            if (aimed) {
+                                const mu = computeBattleTypeMatchup(oppSlot, oppMove);
+                                const immune = !!mu && String(mu.label).toUpperCase() === 'IMMUNE';
+                                if (immune || battleShieldAgainst(slot)) { seen.add(key); trainerEvent('effect-avoided', { slot, immune }); }
+                            }
+                        }
+                    }
+                    const gid = trainerGymLeaderOf(opp);
+                    if (gid && auto.event === 'gym-win') { // was my starter used in this Gym Battle?
+                        const team = (getActiveSaveData().team.members || []);
+                        const real = team.find(x => x && x.uid && x.uid === mineM.uid) || mineM;
+                        const rolled = battleDiceResults[slot] && battleDiceResults[slot].attack && battleDiceResults[slot].attack.length;
+                        if (real.starter && (battleCalcMoveName[slot] || rolled)) (trainerLedger.gym[gid] || (trainerLedger.gym[gid] = {})).starter = true;
+                    }
+                });
+            } catch (err) { console.warn('Trainer Card battle scan failed:', err); }
+        }
         var trainerMovesCounted = new Set();
         function trainerBattleWatch(slotName) { // the first Attack Roll of a Round is the moment your Move is "used"
             try {
@@ -6575,12 +6750,16 @@
                 const key = (battleRecord && battleRecord.id) + ':' + (battleRecord && battleRecord.round) + ':' + slotName;
                 if (trainerMovesCounted.has(key)) return;
                 trainerMovesCounted.add(key);
-                trainerEvent('move-used', { slot: slotName, member: getBattleSlotMember(slotName), moveName, matchup: computeBattleTypeMatchup(slotName, moveName) });
+                trainerEvent('move-used', { slot: slotName, member: getBattleSlotMember(slotName), moveName, moveType: getBattleMatchupMoveType(slotName, moveName), matchup: computeBattleTypeMatchup(slotName, moveName) });
             } catch (err) { console.warn('Trainer Card battle watch failed:', err); }
         }
         (function wrapTrainerBattleRender() {
             const r = renderBattleDice;
-            renderBattleDice = function (slotName) { const out = r.apply(this, arguments); trainerBattleWatch(slotName); return out; };
+            renderBattleDice = function (slotName) { const out = r.apply(this, arguments); trainerBattleWatch(slotName); trainerBattleScan(); return out; };
+            const rc = renderBattleCalcReadout;
+            renderBattleCalcReadout = function () { const out = rc.apply(this, arguments); trainerBattleScan(); return out; };
+            const rf = reportBattleFaint;
+            reportBattleFaint = function () { const out = rf.apply(this, arguments); trainerBattleScan(); return out; };
         })();
         (function wrapTrainerPersistHooks() { // any save (team, Levels, Badges...) is a chance for a standing challenge to come true
             const a = persistGameSaves, b = persistGameGuestSaves;
@@ -6597,7 +6776,7 @@
             let tracker = '';
             const ch = card.challenge;
             if (unlocked) tracker = '<div class="tc-track tc-done">Challenge complete</div>';
-            else if (ch.kind === 'standing') {
+            else if (ch.kind === 'standing' || TRAINER_STANDING[card.id]) {
                 const p = trainerStandingProgress(card);
                 tracker = p ? `<div class="tc-track">${Math.min(p.have, p.need)} / ${p.need} ${escapeHtml(p.label)}</div>`
                     : `<label class="tc-track tc-check"><input type="checkbox" data-tc-act="done"${st.done ? ' checked' : ''}${ro ? ' disabled' : ''}> Completed (tracked by hand for now)</label>`;
@@ -9421,6 +9600,7 @@
                 return;
             }
             if (actionCardBlocked(card) || movementRollCardBlocked(card)) return;
+            trainerItemPlayed(cardId);
             const deckName = getEffectiveCardDeck(card) || getDeckToolList()[0];
             pendingActiveCardScrollTrigger = true;
             if (lobbyState.role === 'guest') {
@@ -10129,7 +10309,7 @@
                 const attachedCard = CARDS_BY_ID[cardId];
                 showGameToast(`${attachedCard ? attachedCard.name : 'The card'} was attached to ${member.name || 'the Wild Pok\u00e9mon'}.`);
             }
-            if (member && previousCardId !== cardId) runOnAttachEffects(memberIndex, cardId);
+            if (member && previousCardId !== cardId) { trainerItemPlayed(cardId); runOnAttachEffects(memberIndex, cardId); }
             exitAttachFromHandMode();
         }
 
@@ -15569,6 +15749,8 @@
             const data = getActiveSaveData();
             if (!data.team.members) data.team.members = [];
             const wasRosterEmpty = data.team.members.length === 0;
+            if (wasRosterEmpty) member.starter = true; // Hilbert
+            else trainerNoteCaught(member);
             if (!wasRosterEmpty) markSpawnNature(member); // the starter gets a pick of three instead (see attachStarterNature())
             if (data.team.members.length < 6) {
                 data.team.members.push(member);
@@ -16731,6 +16913,7 @@
                 }
             }
             if (!requestBattleCardPlay(target, cardId, true)) return; // can't reach the Host: stays in hand
+            trainerItemPlayed(cardId);
             battleCardPlayTarget = null;
             if (cameFromBadge) {
                 setGameScreen('battle');
@@ -20195,6 +20378,11 @@
                     && other && other.ownerId && other.member && other.member.uid) {
                     fall.d = other.ownerId + '|' + other.member.uid;
                     fall.cs = slot === 'attacker' ? 'defender' : 'attacker'; // the half credited
+                    try { // Trainer Cards: Levels of both sides and whether it was a wild Pok\u00e9mon
+                        fall.lv = getBattleMemberTotalLevel(mine.member);
+                        fall.clv = getBattleMemberTotalLevel(other.member);
+                        if (!mine.ownerId && isBattleSlotWildEncounter(slot)) fall.w = 1;
+                    } catch (err) { /* optional */ }
                     if (battleCalcMoveName[fall.cs] === 'False Swipe') fall.fs = 1; // False Swipe won the Round it fainted in: +1 to the Catch Roll
                     record.defeats[fall.d] = (record.defeats[fall.d] || 0) + 1;
                 }
@@ -22119,6 +22307,7 @@
             const data = getActiveSaveData();
             if (!data.team.members) data.team.members = [];
             const wasRosterEmpty = data.team.members.length === 0;
+            trainerNoteCaught(member);
             const ball = boardCatchBallFor(); // a Catch Card's on-catch effect (Friend / Luxury / Heal / Love Ball)
             if (ball) catchBallBeforeJoin(ball, member);
             if (data.team.members.length < 6) {
@@ -22779,6 +22968,7 @@
             if (leaderCard && leaderCard.category === 'champion') { recordChampionDefeated(); return; }
             const award = resolveGymBadgeAward(leaderId);
             if (!award) return;
+            trainerGymWon(leaderId);
             const isPool = award.category && POOL_BASED_EXTRA_CATEGORIES.has(award.category);
             if (!isPool && pendingGymBadgeAwards.some(a => a.category === award.category && a.slotKey === award.slotKey)) return;
             pendingGymBadgeAwards.push(award);
@@ -26715,6 +26905,7 @@
             turnsEndNowFinal();
         }
         function turnsEndNowFinal() {
+            trainerTurnEnded();
             try { // Virtual games: an unfinished encounter does not stay in the Arena after the turn (same as Run Away; a wild Pok\u00e9mon stays face-up on its space)
                 if (isVirtualDecksEnabledForActiveSave() && !battleInProgress && canIEndArenaBattle() && (getBattleSlotMember('attacker') || getBattleSlotMember('defender') || battleWildPokemon)) endBattle({ noOutcome: true });
             } catch (err) { console.warn('[arena] could not clear the Arena at turn end', err); }
@@ -31085,7 +31276,9 @@
                 return;
             }
             session.partnerSelection.member.rff = trainerIsFirstStage(session.partnerSelection.member.name); // a traded Pok\u00e9mon starts over: only its stage right now counts
+            delete session.partnerSelection.member.starter;
             members.splice(session.mySelection.index, 1, session.partnerSelection.member);
+            trainerEvent('replace');
             if (activeSaveSlot !== null) persistGameSaves();
             else if (activeGuestSaveId !== null) persistGameGuestSaves();
             markUnsavedProgressChanged();
@@ -33598,6 +33791,7 @@
             requestDiscardCard(deckName, cardId);
             catchAttempt.cardId = cardId;
             trainerEvent('catch-card'); // Trainer Cards: Lyra, Dawn
+            trainerItemPlayed(cardId);
             catchCardPickActive = false;
             setGameScreen('battle'); // re-shows the overlay
         }
